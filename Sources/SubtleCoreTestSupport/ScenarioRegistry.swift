@@ -1,0 +1,89 @@
+import Foundation
+import SubtleCore
+
+/// One named behavioral check, runnable without any test framework.
+public struct VerificationScenario: Sendable {
+    public let name: String
+    public let run: @Sendable () throws -> Void
+
+    public init(name: String, run: @escaping @Sendable () throws -> Void) {
+        self.name = name
+        self.run = run
+    }
+}
+
+/// The complete set of behavioral checks.
+///
+/// The XCTest suite and the `SubtleVerification` command-line runner both call
+/// the same scenario functions, so local verification and CI exercise identical
+/// behavior. The registry is also convenient for replaying a single check from
+/// a debug build.
+public enum ScenarioRegistry {
+    public static let all: [VerificationScenario] = [
+        // Metadata
+        VerificationScenario(name: "Metadata/version") {
+            guard !SubtleCore.version.isEmpty else {
+                throw TestFailure(message: "version is empty", file: #filePath, line: #line)
+            }
+            guard SubtleCore.bundleIdentifier == "com.sujaya.subtle" else {
+                throw TestFailure(message: "unexpected bundle identifier", file: #filePath, line: #line)
+            }
+        },
+
+        // Tokenizer
+        VerificationScenario(name: "Tokenizer/plainText", run: TokenizerScenarios.tokenizesPlainText),
+        VerificationScenario(name: "Tokenizer/normalization", run: TokenizerScenarios.normalizesCaseDiacriticsAndPunctuation),
+        VerificationScenario(name: "Tokenizer/hyphenatedWords", run: TokenizerScenarios.handlesHyphenatedAndSlashedWords),
+        VerificationScenario(name: "Tokenizer/apostrophes", run: TokenizerScenarios.preservesApostrophesInsideWords),
+        VerificationScenario(name: "Tokenizer/emptyScript", run: TokenizerScenarios.handlesEmptyAndWhitespaceScripts),
+        VerificationScenario(name: "Tokenizer/stageDirections", run: TokenizerScenarios.excludesStageDirections),
+        VerificationScenario(name: "Tokenizer/lowercaseCues", run: TokenizerScenarios.acceptsLowercaseKnownCues),
+        VerificationScenario(name: "Tokenizer/comments", run: TokenizerScenarios.excludesLineComments),
+        VerificationScenario(name: "Tokenizer/urlsAreNotComments", run: TokenizerScenarios.doesNotTreatURLsAsComments),
+        VerificationScenario(name: "Tokenizer/markdownHeaders", run: TokenizerScenarios.excludesMarkdownHeaders),
+        VerificationScenario(name: "Tokenizer/hashWithoutSpace", run: TokenizerScenarios.hashWithoutSpaceIsNotAHeader),
+        VerificationScenario(name: "Tokenizer/numbers", run: TokenizerScenarios.expandsNumbers),
+        VerificationScenario(name: "Tokenizer/currency", run: TokenizerScenarios.expandsCurrency),
+        VerificationScenario(name: "Tokenizer/percentages", run: TokenizerScenarios.expandsPercentages),
+        VerificationScenario(name: "Tokenizer/ordinals", run: TokenizerScenarios.expandsOrdinals),
+        VerificationScenario(name: "Tokenizer/times", run: TokenizerScenarios.expandsTimes),
+        VerificationScenario(name: "Tokenizer/meridiemTimes", run: TokenizerScenarios.expandsMeridiemTimesConsistently),
+        VerificationScenario(name: "Tokenizer/groupedNumbersAndDecimals", run: TokenizerScenarios.expandsGroupedNumbersAndDecimals),
+        VerificationScenario(name: "Tokenizer/abbreviations", run: TokenizerScenarios.expandsAbbreviations),
+        VerificationScenario(name: "Tokenizer/paragraphs", run: TokenizerScenarios.tracksParagraphs),
+        VerificationScenario(name: "Tokenizer/sourceRanges", run: TokenizerScenarios.preservesSourceRanges),
+        VerificationScenario(name: "Tokenizer/expandedRanges", run: TokenizerScenarios.expandedTokensShareSourceRange),
+        VerificationScenario(name: "Tokenizer/stopWordsAndFillers", run: TokenizerScenarios.marksStopWordsAndFillers),
+        VerificationScenario(name: "Tokenizer/unicode", run: TokenizerScenarios.handlesUnicodeScriptsWithoutCrashing),
+
+        // Alignment
+        VerificationScenario(name: "Alignment/levenshtein", run: AlignmentScenarios.computesLevenshteinDistance),
+        VerificationScenario(name: "Alignment/soundex", run: AlignmentScenarios.computesSoundexCodes),
+        VerificationScenario(name: "Alignment/similarity", run: AlignmentScenarios.scoresSimilarity),
+        VerificationScenario(name: "Alignment/normalReading", run: AlignmentScenarios.followsNormalReading),
+        VerificationScenario(name: "Alignment/partialStreaming", run: AlignmentScenarios.handlesPartialStreamingWords),
+        VerificationScenario(name: "Alignment/stutters", run: AlignmentScenarios.handlesRepeatedWordsAndStutters),
+        VerificationScenario(name: "Alignment/fillers", run: AlignmentScenarios.ignoresFillerWords),
+        VerificationScenario(name: "Alignment/fillerInScript", run: AlignmentScenarios.matchesFillerThatIsInTheScript),
+        VerificationScenario(name: "Alignment/repeatedScriptWords", run: AlignmentScenarios.handlesRepeatedScriptWords),
+        VerificationScenario(name: "Alignment/skippedSentence", run: AlignmentScenarios.jumpsOverSkippedSentenceOnUniqueWord),
+        VerificationScenario(name: "Alignment/guardedJump", run: AlignmentScenarios.guardsJumpUntilSequentiallyConfirmed),
+        VerificationScenario(name: "Alignment/jumpCancel", run: AlignmentScenarios.cancelsGuardedJumpWhenSpeakerContinues),
+        VerificationScenario(name: "Alignment/stopWordJump", run: AlignmentScenarios.stopWordsCannotJumpAlone),
+        VerificationScenario(name: "Alignment/smallStopWordSkip", run: AlignmentScenarios.smallStopWordSkipsAreAlsoGuarded),
+        VerificationScenario(name: "Alignment/smallContentSkip", run: AlignmentScenarios.allowsSmallContentWordSkip),
+        VerificationScenario(name: "Alignment/noBackward", run: AlignmentScenarios.neverMovesCursorBackward),
+        VerificationScenario(name: "Alignment/adLibHold", run: AlignmentScenarios.holdsDuringAdLibAndRelocks),
+        VerificationScenario(name: "Alignment/homophones", run: AlignmentScenarios.matchesHomophones),
+        VerificationScenario(name: "Alignment/misheardSuffix", run: AlignmentScenarios.matchesMisheardSuffixes),
+        VerificationScenario(name: "Alignment/spokenNumbers", run: AlignmentScenarios.alignsSpokenNumbersAndCurrency),
+        VerificationScenario(name: "Alignment/cuesSkipped", run: AlignmentScenarios.skipsNonSpokenCues),
+        VerificationScenario(name: "Alignment/rollover", run: AlignmentScenarios.preservesCursorAcrossRecognitionRollover),
+        VerificationScenario(name: "Alignment/emptyTranscript", run: AlignmentScenarios.emptyTranscriptStartsAFreshSession),
+        VerificationScenario(name: "Alignment/revisions", run: AlignmentScenarios.revisionsDoNotDoubleAdvance),
+        VerificationScenario(name: "Alignment/resetAndNudge", run: AlignmentScenarios.resetsAndNudges),
+        VerificationScenario(name: "Alignment/emptyScript", run: AlignmentScenarios.handlesEmptyScript),
+        VerificationScenario(name: "Alignment/afterEnd", run: AlignmentScenarios.ignoresWordsAfterTheEnd),
+        VerificationScenario(name: "Alignment/clampedCursor", run: AlignmentScenarios.clampsManualCursor)
+    ]
+}

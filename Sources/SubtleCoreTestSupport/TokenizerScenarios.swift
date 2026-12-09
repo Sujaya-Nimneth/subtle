@@ -1,49 +1,49 @@
 import Foundation
-@testable import SubtleCore
+import SubtleCore
 
 /// Behavioral scenarios for `ScriptTokenizer` and its helpers.
 ///
 /// These are deliberately framework-agnostic so the same assertions run under
 /// Swift Testing locally and XCTest in Xcode and CI.
-enum TokenizerScenarios {
+public enum TokenizerScenarios {
 
-    static func tokenize(_ source: String) -> TokenizedScript {
+    public static func tokenize(_ source: String) -> TokenizedScript {
         ScriptTokenizer().tokenize(source)
     }
 
-    static func texts(_ source: String) -> [String] {
+    public static func texts(_ source: String) -> [String] {
         tokenize(source).tokens.map(\.text)
     }
 
     // MARK: - Plain text
 
-    static func tokenizesPlainText() throws {
+    public static func tokenizesPlainText() throws {
         let script = tokenize("Hello world, this is Subtle.")
         try expectEqual(script.tokens.map(\.text), ["hello", "world", "this", "is", "subtle"])
         try expectEqual(script.tokens.map(\.paragraphIndex), [0, 0, 0, 0, 0])
         try expect(script.cues.isEmpty, "plain prose should have no cues")
     }
 
-    static func normalizesCaseDiacriticsAndPunctuation() throws {
+    public static func normalizesCaseDiacriticsAndPunctuation() throws {
         let script = tokenize("Café — naïve résumé…")
         try expectEqual(script.tokens.map(\.text), ["cafe", "naive", "resume"])
     }
 
-    static func handlesHyphenatedAndSlashedWords() throws {
+    public static func handlesHyphenatedAndSlashedWords() throws {
         try expectEqual(
             texts("state-of-the-art and/or"),
             ["state", "of", "the", "art", "and", "or"]
         )
     }
 
-    static func preservesApostrophesInsideWords() throws {
+    public static func preservesApostrophesInsideWords() throws {
         try expectEqual(
             texts("Don't stop; it's working."),
             ["dont", "stop", "its", "working"]
         )
     }
 
-    static func handlesEmptyAndWhitespaceScripts() throws {
+    public static func handlesEmptyAndWhitespaceScripts() throws {
         for source in ["", "   ", "\n\n\t \n"] {
             let script = tokenize(source)
             try expect(script.tokens.isEmpty, "expected no tokens for \(source.debugDescription)")
@@ -53,7 +53,7 @@ enum TokenizerScenarios {
 
     // MARK: - Cues
 
-    static func excludesStageDirections() throws {
+    public static func excludesStageDirections() throws {
         let script = tokenize("Welcome [PAUSE] back to the show.")
         try expectEqual(script.tokens.map(\.text), ["welcome", "back", "to", "the", "show"])
         try expectEqual(script.cues.count, 1)
@@ -61,14 +61,14 @@ enum TokenizerScenarios {
         try expectEqual(script.cues.first?.text, "[PAUSE]")
     }
 
-    static func acceptsLowercaseKnownCues() throws {
+    public static func acceptsLowercaseKnownCues() throws {
         let script = tokenize("Wait [pause] here.")
         try expectEqual(script.tokens.map(\.text), ["wait", "here"])
         try expectEqual(script.cues.count, 1)
         try expectEqual(script.cues.first?.kind, .stageDirection)
     }
 
-    static func excludesLineComments() throws {
+    public static func excludesLineComments() throws {
         let script = tokenize("Hello // this is not spoken\nworld")
         try expectEqual(script.tokens.map(\.text), ["hello", "world"])
         try expectEqual(script.cues.count, 1)
@@ -76,7 +76,7 @@ enum TokenizerScenarios {
         try expectEqual(script.cues.first?.text, "// this is not spoken")
     }
 
-    static func doesNotTreatURLsAsComments() throws {
+    public static func doesNotTreatURLsAsComments() throws {
         let script = tokenize("Visit https://example.com now")
         try expect(script.cues.isEmpty, "URL scheme must not start a comment")
         try expectEqual(
@@ -85,7 +85,7 @@ enum TokenizerScenarios {
         )
     }
 
-    static func excludesMarkdownHeaders() throws {
+    public static func excludesMarkdownHeaders() throws {
         let script = tokenize("# Introduction\nHello world")
         try expectEqual(script.tokens.map(\.text), ["hello", "world"])
         try expectEqual(script.cues.count, 1)
@@ -93,7 +93,7 @@ enum TokenizerScenarios {
         try expectEqual(script.cues.first?.text, "# Introduction")
     }
 
-    static func hashWithoutSpaceIsNotAHeader() throws {
+    public static func hashWithoutSpaceIsNotAHeader() throws {
         let script = tokenize("#NotAHeader")
         try expect(script.cues.isEmpty)
         try expectEqual(script.tokens.map(\.text), ["notaheader"])
@@ -101,7 +101,7 @@ enum TokenizerScenarios {
 
     // MARK: - Numbers and symbols
 
-    static func expandsNumbers() throws {
+    public static func expandsNumbers() throws {
         try expectEqual(
             texts("In 2026 we shipped 35 features."),
             ["in", "two", "thousand", "twenty", "six", "we", "shipped",
@@ -109,7 +109,7 @@ enum TokenizerScenarios {
         )
     }
 
-    static func expandsCurrency() throws {
+    public static func expandsCurrency() throws {
         try expectEqual(texts("It costs $50 today."), ["it", "costs", "fifty", "dollars", "today"])
         try expectEqual(texts("Only $1."), ["only", "one", "dollar"])
         try expectEqual(
@@ -119,30 +119,30 @@ enum TokenizerScenarios {
         try expectEqual(texts("$0.99"), ["ninety", "nine", "cents"])
     }
 
-    static func expandsPercentages() throws {
+    public static func expandsPercentages() throws {
         try expectEqual(
             texts("Growth was 35%."),
             ["growth", "was", "thirty", "five", "percent"]
         )
     }
 
-    static func expandsOrdinals() throws {
+    public static func expandsOrdinals() throws {
         try expectEqual(texts("He came 1st."), ["he", "came", "first"])
         try expectEqual(texts("The 22nd time."), ["the", "twenty", "second", "time"])
     }
 
-    static func expandsTimes() throws {
+    public static func expandsTimes() throws {
         try expectEqual(texts("Meet at 9:30."), ["meet", "at", "nine", "thirty"])
         try expectEqual(texts("At 9:00."), ["at", "nine", "oclock"])
     }
 
-    static func expandsMeridiemTimesConsistently() throws {
+    public static func expandsMeridiemTimesConsistently() throws {
         try expectEqual(texts("At 9 PM."), ["at", "nine", "pm"])
         try expectEqual(texts("At 9:00 PM."), ["at", "nine", "pm"])
         try expectEqual(texts("At 9:05 AM."), ["at", "nine", "oh", "five", "am"])
     }
 
-    static func expandsGroupedNumbersAndDecimals() throws {
+    public static func expandsGroupedNumbersAndDecimals() throws {
         try expectEqual(
             texts("1,250 people"),
             ["one", "thousand", "two", "hundred", "fifty", "people"]
@@ -154,20 +154,20 @@ enum TokenizerScenarios {
         try expectEqual(texts("-3 degrees"), ["minus", "three", "degrees"])
     }
 
-    static func expandsAbbreviations() throws {
+    public static func expandsAbbreviations() throws {
         try expectEqual(texts("Dr. Smith spoke etc."), ["doctor", "smith", "spoke", "et", "cetera"])
         try expectEqual(texts("Q&A session"), ["q", "and", "a", "session"])
     }
 
     // MARK: - Structure
 
-    static func tracksParagraphs() throws {
+    public static func tracksParagraphs() throws {
         let script = tokenize("one two\n\nthree four")
         try expectEqual(script.tokens.map(\.text), ["one", "two", "three", "four"])
         try expectEqual(script.tokens.map(\.paragraphIndex), [0, 0, 1, 1])
     }
 
-    static func preservesSourceRanges() throws {
+    public static func preservesSourceRanges() throws {
         let source = "Hello, $50 world! # Heading\nNext // note"
         let script = tokenize(source)
         let ns = source as NSString
@@ -194,14 +194,14 @@ enum TokenizerScenarios {
         }
     }
 
-    static func expandedTokensShareSourceRange() throws {
+    public static func expandedTokensShareSourceRange() throws {
         let script = tokenize("$50")
         try expectEqual(script.tokens.count, 2)
         try expectEqual(script.tokens[0].sourceRange, script.tokens[1].sourceRange)
         try expect(script.tokens.allSatisfy(\.isExpanded), "currency tokens are expanded")
     }
 
-    static func marksStopWordsAndFillers() throws {
+    public static func marksStopWordsAndFillers() throws {
         let script = tokenize("the like")
         try expectEqual(script.tokens.count, 2)
         try expect(script.tokens[0].isStopWord, "the should be a stop word")
@@ -210,7 +210,7 @@ enum TokenizerScenarios {
         try expect(!script.tokens[1].isStopWord, "like is not a stop word")
     }
 
-    static func handlesUnicodeScriptsWithoutCrashing() throws {
+    public static func handlesUnicodeScriptsWithoutCrashing() throws {
         let script = tokenize("日本語 — español — 🙂 done")
         try expect(script.tokens.contains(where: { $0.text == "done" }))
         try expect(script.tokens.allSatisfy { !$0.text.isEmpty })
