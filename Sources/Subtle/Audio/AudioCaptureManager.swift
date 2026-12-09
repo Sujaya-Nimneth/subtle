@@ -1,0 +1,309 @@
+import AudioToolbox
+import AVFoundation
+import Combine
+import Foundation
+import SubtleCore
+
+enum AudioCaptureError: LocalizedError {
+    case permissionDenied
+    case noInputDevice
+    case invalidFormat
+    case engineStartFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .permissionDenied:
+            return "Microphone access was denied. Enable it in System Settings › Privacy & Security › Microphone."
+        case .noInputDevice:
+            return "No microphone input device is available."
+        case .invalidFormat:
+            return "The microphone reported an invalid audio format."
+        case .engineStartFailed(let message):
+            return "The audio engine could not start: \(message)"
+        }
+    }
+}
+
+/// Microphone capture with hardware-format resilience.
+///
+/// Owns the `AVAudioEngine`, installs a tap using whatever format the current
+/// input device reports, computes RMS for VAD and the level meter, and rebuilds
+/// the tap when the audio route changes. Never installs a tap with a zero
+/// sample rate, which is the usual crash when a device disappears.
+@MainActor
+final class AudioCaptureManager: ObservableObject {
+
+    @Published private(set) var isRunning = false
+    @Published private(set) var level: Float = 0
+    @Published private(set) var isSpeaking = false
+    @Published private(set) var silenceDuration: TimeInterval = 0
+    @Published private(set) var isMicSilent = false
+    @Published private(set) var inputDeviceName: String?
+    @Published private(set) var lastError: String?
+
+    /// Called on the audio thread with each captured buffer.
+    var bufferHandler: ((AVAudioPCMBuffer) -> Void)?
+    /// Called on the main thread with RMS and VAD speaking state.
+    var levelHandler: ((Float, Bool) -> Void)?
+    /// Called when the microphone cannot be rebuilt (for example, it was revoked).
+    var failureHandler: ((String) -> Void)?
+
+    private let engine = AVAudioEngine()
+    private let vad = VADDetector()
+    private let deviceObserver = AudioDeviceObserver()
+
+    private var isTapInstalled = false
+    private var preferredInputDeviceUID: String?
+    private var isRestarting = false
+    private var lastSpeechDate = Date()
+    private var observers: [NSObjectProtocol] = []
+    private var restartTask: Task<Void, Never>?
+
+    init() {
+        deviceObserver.onChange = { [weak self] in
+            Task { @MainActor in
+                self?.handleInputDeviceChange()
+            }
+        }
+
+        observers.append(NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleConfigurationChange()
+            }
+        })
+
+        refreshInputDeviceName()
+    }
+
+    deinit {
+        restartTask?.cancel()
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        deviceObserver.stop()
+    }
+
+    // MARK: - Public control
+
+    func setPreferredInputDevice(uid: String?) {
+        guard preferredInputDeviceUID != uid else { return }
+        preferredInputDeviceUID = uid
+        refreshInputDeviceName()
+        if isRunning {
+            scheduleRestart()
+        }
+    }
+
+    func start() async throws {
+        guard !isRunning else { return }
+
+        guard await requestMicrophonePermission() else {
+            throw AudioCaptureError.permissionDenied
+        }
+        guard AudioDeviceObserver.defaultInputDevice() != nil else {
+            throw AudioCaptureError.noInputDevice
+        }
+
+        deviceObserver.start()
+        do {
+            try startEngine()
+        } catch {
+            deviceObserver.stop()
+            throw error
+        }
+
+        isRunning = true
+        lastError = nil
+        lastSpeechDate = Date()
+        isMicSilent = false
+        vad.reset()
+    }
+
+    func stop() {
+        restartTask?.cancel()
+        isRestarting = false
+        removeTap()
+        engine.stop()
+        engine.reset()
+        deviceObserver.stop()
+
+        isRunning = false
+        level = 0
+        isSpeaking = false
+        silenceDuration = 0
+        isMicSilent = false
+        vad.reset()
+    }
+
+    // MARK: - Permissions
+
+    private func requestMicrophonePermission() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            return true
+        case .notDetermined:
+            return await withCheckedContinuation { continuation in
+                AVCaptureDevice.requestAccess(for: .audio) { granted in
+                    continuation.resume(returning: granted)
+                }
+            }
+        default:
+            return false
+        }
+    }
+
+    // MARK: - Engine lifecycle
+
+    private func startEngine() throws {
+        guard let inputDevice = AudioDeviceObserver.defaultInputDevice() else {
+            throw AudioCaptureError.noInputDevice
+        }
+        inputDeviceName = inputDevice.name
+        applyPreferredDevice()
+
+        let inputNode = engine.inputNode
+        var format = inputNode.outputFormat(forBus: 0)
+        if format.sampleRate <= 0 || format.channelCount == 0 {
+            format = inputNode.inputFormat(forBus: 0)
+        }
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw AudioCaptureError.invalidFormat
+        }
+
+        let bufferHandler = self.bufferHandler
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            let rms = Self.rootMeanSquare(of: buffer)
+            bufferHandler?(buffer)
+            DispatchQueue.main.async { [weak self] in
+                self?.applyAudioLevel(rms)
+            }
+        }
+        isTapInstalled = true
+
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            removeTap()
+            throw AudioCaptureError.engineStartFailed(error.localizedDescription)
+        }
+    }
+
+    private func applyPreferredDevice() {
+        guard let uid = preferredInputDeviceUID,
+              let deviceID = AudioDeviceObserver.deviceID(forUID: uid),
+              let audioUnit = engine.inputNode.audioUnit
+        else { return }
+
+        var mutableDeviceID = deviceID
+        AudioUnitSetProperty(
+            audioUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &mutableDeviceID,
+            UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
+    }
+
+    private func removeTap() {
+        guard isTapInstalled else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        isTapInstalled = false
+    }
+
+    // MARK: - Route changes
+
+    private func handleConfigurationChange() {
+        guard isRunning else { return }
+        refreshInputDeviceName()
+        scheduleRestart()
+    }
+
+    private func handleInputDeviceChange() {
+        refreshInputDeviceName()
+        if isRunning {
+            scheduleRestart()
+        }
+    }
+
+    private func scheduleRestart() {
+        guard isRunning, !isRestarting else { return }
+        isRestarting = true
+        restartTask?.cancel()
+
+        restartTask = Task { [weak self] in
+            // Let the audio system settle before rebuilding the tap.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+
+            self.removeTap()
+            self.engine.stop()
+            self.engine.reset()
+
+            do {
+                try self.startEngine()
+                self.lastError = nil
+            } catch {
+                self.lastError = error.localizedDescription
+                self.isRestarting = false
+                self.stop()
+                self.failureHandler?(error.localizedDescription)
+                return
+            }
+
+            self.isRestarting = false
+        }
+    }
+
+    // MARK: - Level and VAD
+
+    private func applyAudioLevel(_ rms: Float) {
+        guard isRunning else { return }
+
+        let state = vad.process(rms: rms, at: ProcessInfo.processInfo.systemUptime)
+        level = state.displayLevel
+        isSpeaking = state.isSpeaking
+        silenceDuration = state.silenceDuration
+
+        if state.isSpeaking {
+            lastSpeechDate = Date()
+            isMicSilent = false
+        } else if Date().timeIntervalSince(lastSpeechDate) > 6 {
+            isMicSilent = true
+        }
+
+        levelHandler?(state.rms, state.isSpeaking)
+    }
+
+    private func refreshInputDeviceName() {
+        if let uid = preferredInputDeviceUID,
+           let device = AudioDeviceObserver.inputDevices().first(where: { $0.id == uid }) {
+            inputDeviceName = device.name
+        } else {
+            inputDeviceName = AudioDeviceObserver.defaultInputDevice()?.name
+        }
+    }
+
+    private nonisolated static func rootMeanSquare(of buffer: AVAudioPCMBuffer) -> Float {
+        guard let channelData = buffer.floatChannelData else { return 0 }
+
+        let frameCount = Int(buffer.frameLength)
+        let channelCount = Int(buffer.format.channelCount)
+        guard frameCount > 0, channelCount > 0 else { return 0 }
+
+        var sum: Float = 0
+        for channel in 0..<channelCount {
+            let samples = channelData[channel]
+            for frame in 0..<frameCount {
+                let sample = samples[frame]
+                sum += sample * sample
+            }
+        }
+        return sqrt(sum / Float(frameCount * channelCount))
+    }
+}

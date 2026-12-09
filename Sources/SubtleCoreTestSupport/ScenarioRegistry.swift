@@ -111,6 +111,16 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Geometry/shortScreen", run: NotchGeometryScenarios.heightClampsOnShortScreen),
         VerificationScenario(name: "Geometry/secondaryScreen", run: NotchGeometryScenarios.secondaryScreenUsesGlobalOrigin),
         VerificationScenario(name: "Geometry/invalidAuxAreas", run: NotchGeometryScenarios.invalidAuxiliaryAreasFallBack),
-        VerificationScenario(name: "Geometry/veryNarrowScreen", run: NotchGeometryScenarios.veryNarrowScreenKeepsOverlayOnScreen)
+        VerificationScenario(name: "Geometry/veryNarrowScreen", run: NotchGeometryScenarios.veryNarrowScreenKeepsOverlayOnScreen),
+
+        // Audio logic
+        VerificationScenario(name: "Audio/vadSpeech", run: AudioScenarios.vadDetectsSpeechAndSilence),
+        VerificationScenario(name: "Audio/vadSensitivity", run: AudioScenarios.vadSensitivityChangesThreshold),
+        VerificationScenario(name: "Audio/vadSmoothing", run: AudioScenarios.vadSmoothsLevelAndResets),
+        VerificationScenario(name: "Audio/transcriptMerge", run: AudioScenarios.transcriptMergeRemovesOverlap),
+        VerificationScenario(name: "Audio/transcriptSessions", run: AudioScenarios.transcriptAssemblerTracksSessions),
+        VerificationScenario(name: "Audio/rolloverAge", run: AudioScenarios.rolloverPlannerUsesAgeAndPauses),
+        VerificationScenario(name: "Audio/rolloverPolicy", run: AudioScenarios.rolloverPolicyIsConfigurable),
+        VerificationScenario(name: "Audio/rolloverDefaults", run: AudioScenarios.rolloverDefaultsStayInSafeWindow)
     ]
 }
