@@ -43,5 +43,9 @@ final class GeometryXCTests: XCTestCase {
     func testVeryNarrowScreenKeepsOverlayOnScreen() throws {
         try NotchGeometryScenarios.veryNarrowScreenKeepsOverlayOnScreen()
     }
+
+    func testMenuBarHeightWinsOverNotchInset() throws {
+        try NotchGeometryScenarios.menuBarHeightWinsOverNotchInset()
+    }
 }
 #endif

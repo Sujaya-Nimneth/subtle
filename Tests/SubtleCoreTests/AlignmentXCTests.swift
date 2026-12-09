@@ -115,6 +115,10 @@ final class ScriptAlignmentXCTests: XCTestCase {
 
     // Manual control and edge cases
 
+    func testSynchronizeTranscriptSkipsOldSpeech() throws {
+        try AlignmentScenarios.synchronizeTranscriptSkipsOldSpeech()
+    }
+
     func testResetsAndNudges() throws {
         try AlignmentScenarios.resetsAndNudges()
     }

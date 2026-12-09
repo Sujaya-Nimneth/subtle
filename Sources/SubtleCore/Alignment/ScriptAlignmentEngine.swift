@@ -182,6 +182,17 @@ public final class ScriptAlignmentEngine {
         }
     }
 
+    /// Marks an existing transcript as already processed without moving the cursor.
+    ///
+    /// After a manual reset during a live session, the recognizer's cumulative
+    /// transcript still contains everything said before the reset. Synchronizing
+    /// prevents those old words from being replayed against the fresh cursor.
+    public func synchronizeTranscript(_ transcript: String) {
+        processedTranscriptWords = Self.transcriptWords(transcript)
+        pendingJumpTarget = nil
+        pendingJumpConfirmations = 0
+    }
+
     /// Manual positioning from the UI (reset, nudge, paragraph jump).
     public func setCursor(to index: Int) {
         let clamped = min(max(0, index), script.tokens.count)
