@@ -33,8 +33,9 @@ outgoing network connections is explicitly disabled.
 
 - macOS 14.0 Sonoma or later (Apple Silicon or Intel)
 - Swift 6.0+ toolchain (Xcode 16+ or the Swift 6 Command Line Tools)
-- Xcode (optional, for the `.xcodeproj` workflow) — the Command Line Tools alone
-  are enough to build and test the package
+- Xcode 16+ (optional for building with the script; required for XCTest and the
+  included `.xcodeproj`). The Command Line Tools alone are enough to build the
+  package and run the 95-check verification suite.
 
 ## Build & Run (SwiftPM)
 
@@ -49,6 +50,14 @@ Scripts/build-app.sh release
 Scripts/run-app.sh debug
 ```
 
+The build script assembles a proper `.app` bundle with `Info.plist`, the app icon,
+and the App Sandbox entitlements, then ad-hoc signs it. For local debugging without
+the sandbox, pass `--no-sandbox`:
+
+```bash
+Scripts/build-app.sh debug --no-sandbox
+```
+
 ## Testing
 
 Subtle uses two runners over one shared set of behavioral scenarios:
@@ -57,7 +66,7 @@ Subtle uses two runners over one shared set of behavioral scenarios:
 | --- | --- | --- |
 | `Scripts/test.sh` | none (framework-free) | always — the default local gate |
 | `swift run SubtleVerification` | none | when you want the 95 checks alone |
-| `swift test` | XCTest | Xcode 16+ and CI |
+| `swift test` | XCTest | Xcode 16+ (and the manual CI workflow) |
 
 The Command Line Tools ship XCTest only as a runtime, not as a Swift module, so the
 XCTest suite is compiled under full Xcode. `SubtleCoreTestSupport` contains the
@@ -66,18 +75,11 @@ so local runs and CI exercise identical behavior. The XCTest suite covers normal
 reading, stutters, fillers, skipped sentences, ad-libs, homophones, spoken
 numbers/currency, cues, stop-word anti-jump protection, and recognition rollover.
 
-The build script assembles a proper `.app` bundle with `Info.plist` and the App Sandbox
-entitlements, then ad-hoc signs it. For local debugging without the sandbox, pass
-`--no-sandbox`:
-
-```bash
-Scripts/build-app.sh debug --no-sandbox
-```
-
 ## Xcode workflow
 
-The package opens directly in Xcode (`File ▸ Open… ▸ Package.swift`) for editing and tests.
-To produce a conventional `.xcodeproj` with the app bundle, use the included XcodeGen spec:
+A generated `Subtle.xcodeproj` is included — open it, select the **Subtle** scheme,
+and run. The project links `SubtleCore` from the local Swift package. Regenerate it
+after editing `project.yml`:
 
 ```bash
 brew install xcodegen
@@ -85,8 +87,10 @@ xcodegen generate
 open Subtle.xcodeproj
 ```
 
-See [docs/BUILD_AND_VERIFY.md](docs/BUILD_AND_VERIFY.md) for the full build-verification
-guide, including offline validation and screen-share stealth testing.
+The package also opens directly in Xcode (`File ▸ Open… ▸ Package.swift`) for editing
+and tests. See [docs/BUILD_AND_VERIFY.md](docs/BUILD_AND_VERIFY.md) for the complete
+build, offline, stealth, hotkey, and rollover verification guide, and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design deep dive.
 
 ## Architecture
 
@@ -103,7 +107,8 @@ Sources/
 │   ├── Audio/
 │   │   ├── VADDetector.swift           RMS voice activity detection
 │   │   ├── TranscriptAssembler.swift   Overlap-safe session merging
-│   │   └── SpeechSessionPlanner.swift  45–50s rollover policy
+│   │   ├── SpeechSessionPlanner.swift  45–50s rollover policy
+│   │   └── AutoAdvanceAccumulator.swift WPM → whole-word advances
 │   ├── Models/
 │   │   ├── Script.swift                Script document + statistics
 │   │   ├── ScriptLibrary.swift         Atomic JSON library + recovery
@@ -112,7 +117,8 @@ Sources/
 │   │   ├── AppSettingsStore.swift      Observable settings persistence
 │   │   └── Hotkey.swift                Key code + modifier model
 │   └── Windowing/
-│       └── NotchGeometry.swift         Pure notch/fallback geometry
+│       ├── NotchGeometry.swift         Pure notch/fallback geometry
+│       └── SmoothScrollModel.swift     Damped focal-line scrolling
 ├── SubtleCoreTestSupport/      Shared behavioral scenarios (no test framework)
 ├── SubtleVerification/         Framework-free local test runner
 ├── Subtle/                     AppKit + SwiftUI application
@@ -127,14 +133,22 @@ Sources/
 
 The application is MVVM: `AppState` owns the presentation pipeline; SwiftUI views observe
 published state; all alignment and persistence logic lives in `SubtleCore` where it is
-covered by deterministic tests.
+covered by deterministic tests. The overlay's script renderer is a single TextKit
+`NSTextView` for precise range highlighting and a 60 Hz damped scroll.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md) — data flow, threading, alignment, windowing,
+  failure handling, and privacy.
+- [Build & Verify](docs/BUILD_AND_VERIFY.md) — build, test, Xcode setup, offline
+  validation, screen-share stealth, hotkeys, and rollover checks.
 
 ## Privacy
 
 - Microphone audio is consumed in memory by the speech recognizer and immediately discarded.
 - Speech recognition is forced on-device; the app fails closed rather than using the network.
-- Scripts and settings live only in `~/Library/Application Support/Subtle` and
-  `UserDefaults` on this Mac.
+- Scripts live in the app's sandbox container under
+  `Library/Application Support/Subtle`; settings live in `UserDefaults` on this Mac.
 - No network client entitlement, no analytics, no telemetry, no third-party SDKs.
 
 ## License
