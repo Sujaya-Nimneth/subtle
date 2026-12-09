@@ -1,5 +1,6 @@
 #if canImport(XCTest)
 import XCTest
+import SubtleCoreTestSupport
 
 /// XCTest mirror of the tokenizer scenarios.
 ///

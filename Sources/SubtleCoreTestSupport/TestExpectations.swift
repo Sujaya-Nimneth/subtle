@@ -2,12 +2,12 @@ import Foundation
 
 /// A framework-agnostic failure so scenarios can run under both Swift Testing
 /// (Command Line Tools) and XCTest (Xcode / CI).
-struct TestFailure: Error, CustomStringConvertible {
-    let message: String
-    let file: StaticString
-    let line: UInt
+public struct TestFailure: Error, CustomStringConvertible {
+    public let message: String
+    public let file: StaticString
+    public let line: UInt
 
-    var description: String { "\(file):\(line): \(message)" }
+    public var description: String { "\(file):\(line): \(message)" }
 }
 
 func expect(
