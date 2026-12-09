@@ -99,6 +99,18 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Models/settingsPartialDecode", run: ModelsScenarios.settingsPartialDecode),
         VerificationScenario(name: "Models/settingsUnknownMode", run: ModelsScenarios.settingsUnknownModeFallsBack),
         VerificationScenario(name: "Models/settingsClamping", run: ModelsScenarios.settingsClamping),
-        VerificationScenario(name: "Models/hotkeyCodable", run: ModelsScenarios.hotkeyCodableAndDisplay)
+        VerificationScenario(name: "Models/hotkeyCodable", run: ModelsScenarios.hotkeyCodableAndDisplay),
+
+        // Notch geometry
+        VerificationScenario(name: "Geometry/notch", run: NotchGeometryScenarios.notchLayout),
+        VerificationScenario(name: "Geometry/fallback", run: NotchGeometryScenarios.fallbackLayout),
+        VerificationScenario(name: "Geometry/notchWithoutSafeArea", run: NotchGeometryScenarios.notchWithoutSafeArea),
+        VerificationScenario(name: "Geometry/notchHeightCap", run: NotchGeometryScenarios.notchHeightIsCapped),
+        VerificationScenario(name: "Geometry/notchContentWidth", run: NotchGeometryScenarios.notchWidensForNarrowContent),
+        VerificationScenario(name: "Geometry/narrowScreen", run: NotchGeometryScenarios.narrowScreenClampsWidthAndHeight),
+        VerificationScenario(name: "Geometry/shortScreen", run: NotchGeometryScenarios.heightClampsOnShortScreen),
+        VerificationScenario(name: "Geometry/secondaryScreen", run: NotchGeometryScenarios.secondaryScreenUsesGlobalOrigin),
+        VerificationScenario(name: "Geometry/invalidAuxAreas", run: NotchGeometryScenarios.invalidAuxiliaryAreasFallBack),
+        VerificationScenario(name: "Geometry/veryNarrowScreen", run: NotchGeometryScenarios.veryNarrowScreenKeepsOverlayOnScreen)
     ]
 }
