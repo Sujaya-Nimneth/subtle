@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import QuartzCore
 import SubtleCore
 import SwiftUI
 
@@ -15,6 +14,7 @@ public final class NotchWindowController: ObservableObject {
 
     @Published public private(set) var isExpanded = false
     @Published public private(set) var isVisible = false
+    @Published public private(set) var controlsRevealed = false
     @Published public private(set) var layout: NotchLayout?
     @Published public private(set) var targetScreenName: String?
 
@@ -37,6 +37,7 @@ public final class NotchWindowController: ObservableObject {
 
     private var settings: AppSettings
     private var collapseTask: Task<Void, Never>?
+    private var frameAnimationTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
     public init(settings: AppSettings) {
@@ -65,6 +66,7 @@ public final class NotchWindowController: ObservableObject {
 
     deinit {
         collapseTask?.cancel()
+        frameAnimationTask?.cancel()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -82,6 +84,10 @@ public final class NotchWindowController: ObservableObject {
     public func apply(settings newSettings: AppSettings) {
         let previous = settings
         settings = newSettings
+
+        if previous.clickThrough != newSettings.clickThrough {
+            controlsRevealed = false
+        }
 
         applyStealth()
         applyClickThrough()
@@ -112,8 +118,10 @@ public final class NotchWindowController: ObservableObject {
 
     public func hide() {
         collapseTask?.cancel()
+        frameAnimationTask?.cancel()
         isExpanded = false
         isVisible = false
+        controlsRevealed = false
         isPinned = false
         hoverPanel.orderOut(nil)
         panel.orderOut(nil)
@@ -148,12 +156,9 @@ public final class NotchWindowController: ObservableObject {
         let target = expanded ? layout.expandedFrame : layout.collapsedFrame
 
         if animated {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = expanded ? 0.30 : 0.22
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().setFrame(target, display: true)
-            }
+            animatePanel(to: target, duration: expanded ? 0.30 : 0.22)
         } else {
+            frameAnimationTask?.cancel()
             panel.setFrame(target, display: true)
         }
 
@@ -163,6 +168,8 @@ public final class NotchWindowController: ObservableObject {
     // MARK: - Geometry
 
     public func reposition() {
+        frameAnimationTask?.cancel()
+
         guard let screen = ScreenGeometry.preferredScreen(targetDisplayID: settings.targetDisplayID) else {
             return
         }
@@ -183,10 +190,57 @@ public final class NotchWindowController: ObservableObject {
         hoverPanel.setFrame(newLayout.hoverStripFrame, display: true)
     }
 
+    // MARK: - Frame animation
+
+    /// Manual frame interpolation.
+    ///
+    /// `NSAnimationContext` silently reverts frame animations for an inactive,
+    /// non-activating panel. A 60 Hz task keeps the notch drop smooth even
+    /// while Keynote or a browser is the active app.
+    private func animatePanel(to target: NSRect, duration: TimeInterval) {
+        frameAnimationTask?.cancel()
+
+        let startFrame = panel.frame
+        guard startFrame != target, duration > 0 else {
+            panel.setFrame(target, display: true)
+            return
+        }
+
+        let startTime = ProcessInfo.processInfo.systemUptime
+
+        frameAnimationTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let elapsed = ProcessInfo.processInfo.systemUptime - startTime
+                let progress = min(max(elapsed / duration, 0), 1)
+                let eased = 1 - pow(1 - progress, 3)
+
+                let frame = NSRect(
+                    x: startFrame.origin.x + (target.origin.x - startFrame.origin.x) * CGFloat(eased),
+                    y: startFrame.origin.y + (target.origin.y - startFrame.origin.y) * CGFloat(eased),
+                    width: startFrame.width + (target.width - startFrame.width) * CGFloat(eased),
+                    height: startFrame.height + (target.height - startFrame.height) * CGFloat(eased)
+                )
+                self?.panel.setFrame(frame, display: true)
+
+                if progress >= 1 {
+                    self?.panel.setFrame(target, display: true)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+        }
+    }
+
     // MARK: - Hover
 
     private func handlePointerEntered() {
         collapseTask?.cancel()
+
+        if settings.clickThrough, isVisible {
+            controlsRevealed = true
+            applyClickThrough()
+        }
+
         if isVisible, !isExpanded {
             setExpanded(true, animated: true)
         }
@@ -197,14 +251,20 @@ public final class NotchWindowController: ObservableObject {
     }
 
     private func scheduleCollapseIfOutside() {
-        guard isVisible, isExpanded, !isPinned else { return }
+        guard isVisible, isExpanded else { return }
         collapseTask?.cancel()
 
         collapseTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled, let self else { return }
-            guard self.isVisible, self.isExpanded, !self.isPinned else { return }
-            if !self.panel.frame.contains(NSEvent.mouseLocation) {
+            guard self.isVisible, self.isExpanded else { return }
+            guard !self.panel.frame.contains(NSEvent.mouseLocation) else { return }
+
+            if self.settings.clickThrough {
+                self.controlsRevealed = false
+                self.applyClickThrough()
+            }
+            if !self.isPinned {
                 self.setExpanded(false, animated: true)
             }
         }
@@ -227,7 +287,8 @@ public final class NotchWindowController: ObservableObject {
 
         if settings.clickThrough {
             hoverPanel.orderFrontRegardless()
-            panel.ignoresMouseEvents = !isExpanded
+            // Pass clicks through until the top-edge strip reveals the controls.
+            panel.ignoresMouseEvents = !controlsRevealed
         } else {
             hoverPanel.orderOut(nil)
             panel.ignoresMouseEvents = false
