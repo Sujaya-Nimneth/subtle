@@ -56,7 +56,7 @@ Subtle uses two runners over one shared set of behavioral scenarios:
 | Command | Framework | When it runs |
 | --- | --- | --- |
 | `Scripts/test.sh` | none (framework-free) | always — the default local gate |
-| `swift run SubtleVerification` | none | when you want the 66 checks alone |
+| `swift run SubtleVerification` | none | when you want the 76 checks alone |
 | `swift test` | XCTest | Xcode 16+ and CI |
 
 The Command Line Tools ship XCTest only as a runtime, not as a Swift module, so the
