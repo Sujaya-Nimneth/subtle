@@ -2,11 +2,11 @@ import Foundation
 import SubtleCore
 
 /// One named behavioral check, runnable without any test framework.
-public struct VerificationScenario: Sendable {
+public struct VerificationScenario {
     public let name: String
-    public let run: @Sendable () throws -> Void
+    public let run: () throws -> Void
 
-    public init(name: String, run: @escaping @Sendable () throws -> Void) {
+    public init(name: String, run: @escaping () throws -> Void) {
         self.name = name
         self.run = run
     }
@@ -84,6 +84,21 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Alignment/resetAndNudge", run: AlignmentScenarios.resetsAndNudges),
         VerificationScenario(name: "Alignment/emptyScript", run: AlignmentScenarios.handlesEmptyScript),
         VerificationScenario(name: "Alignment/afterEnd", run: AlignmentScenarios.ignoresWordsAfterTheEnd),
-        VerificationScenario(name: "Alignment/clampedCursor", run: AlignmentScenarios.clampsManualCursor)
+        VerificationScenario(name: "Alignment/clampedCursor", run: AlignmentScenarios.clampsManualCursor),
+
+        // Models and persistence
+        VerificationScenario(name: "Models/scriptStatistics", run: ModelsScenarios.scriptStatistics),
+        VerificationScenario(name: "Models/libraryCRUD", run: ModelsScenarios.libraryCRUD),
+        VerificationScenario(name: "Models/libraryTimestamp", run: ModelsScenarios.libraryUpdateTimestamp),
+        VerificationScenario(name: "Models/libraryRoundTrip", run: ModelsScenarios.libraryPersistenceRoundTrip),
+        VerificationScenario(name: "Models/libraryCorruptRecovery", run: ModelsScenarios.libraryCorruptedFileRecovery),
+        VerificationScenario(name: "Models/libraryDefaultContent", run: ModelsScenarios.libraryDefaultContent),
+        VerificationScenario(name: "Models/libraryImport", run: ModelsScenarios.libraryImport),
+        VerificationScenario(name: "Models/settingsDefaults", run: ModelsScenarios.settingsDefaults),
+        VerificationScenario(name: "Models/settingsRoundTrip", run: ModelsScenarios.settingsRoundTrip),
+        VerificationScenario(name: "Models/settingsPartialDecode", run: ModelsScenarios.settingsPartialDecode),
+        VerificationScenario(name: "Models/settingsUnknownMode", run: ModelsScenarios.settingsUnknownModeFallsBack),
+        VerificationScenario(name: "Models/settingsClamping", run: ModelsScenarios.settingsClamping),
+        VerificationScenario(name: "Models/hotkeyCodable", run: ModelsScenarios.hotkeyCodableAndDisplay)
     ]
 }
