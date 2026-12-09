@@ -81,6 +81,7 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Alignment/rollover", run: AlignmentScenarios.preservesCursorAcrossRecognitionRollover),
         VerificationScenario(name: "Alignment/emptyTranscript", run: AlignmentScenarios.emptyTranscriptStartsAFreshSession),
         VerificationScenario(name: "Alignment/revisions", run: AlignmentScenarios.revisionsDoNotDoubleAdvance),
+        VerificationScenario(name: "Alignment/transcriptSync", run: AlignmentScenarios.synchronizeTranscriptSkipsOldSpeech),
         VerificationScenario(name: "Alignment/resetAndNudge", run: AlignmentScenarios.resetsAndNudges),
         VerificationScenario(name: "Alignment/emptyScript", run: AlignmentScenarios.handlesEmptyScript),
         VerificationScenario(name: "Alignment/afterEnd", run: AlignmentScenarios.ignoresWordsAfterTheEnd),
@@ -112,6 +113,7 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Geometry/secondaryScreen", run: NotchGeometryScenarios.secondaryScreenUsesGlobalOrigin),
         VerificationScenario(name: "Geometry/invalidAuxAreas", run: NotchGeometryScenarios.invalidAuxiliaryAreasFallBack),
         VerificationScenario(name: "Geometry/veryNarrowScreen", run: NotchGeometryScenarios.veryNarrowScreenKeepsOverlayOnScreen),
+        VerificationScenario(name: "Geometry/menuBarInset", run: NotchGeometryScenarios.menuBarHeightWinsOverNotchInset),
 
         // Audio logic
         VerificationScenario(name: "Audio/vadSpeech", run: AudioScenarios.vadDetectsSpeechAndSilence),
@@ -121,6 +123,17 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Audio/transcriptSessions", run: AudioScenarios.transcriptAssemblerTracksSessions),
         VerificationScenario(name: "Audio/rolloverAge", run: AudioScenarios.rolloverPlannerUsesAgeAndPauses),
         VerificationScenario(name: "Audio/rolloverPolicy", run: AudioScenarios.rolloverPolicyIsConfigurable),
-        VerificationScenario(name: "Audio/rolloverDefaults", run: AudioScenarios.rolloverDefaultsStayInSafeWindow)
+        VerificationScenario(name: "Audio/rolloverDefaults", run: AudioScenarios.rolloverDefaultsStayInSafeWindow),
+
+        // Interaction models
+        VerificationScenario(name: "Interaction/scrollConverges", run: InteractionScenarios.smoothScrollConverges),
+        VerificationScenario(name: "Interaction/scrollSnap", run: InteractionScenarios.smoothScrollSnaps),
+        VerificationScenario(name: "Interaction/scrollResponsiveness", run: InteractionScenarios.smoothScrollResponsiveness),
+        VerificationScenario(name: "Interaction/scrollClampsDelta", run: InteractionScenarios.smoothScrollClampsDelta),
+        VerificationScenario(name: "Interaction/autoAdvanceWords", run: InteractionScenarios.autoAdvanceAccumulatesWords),
+        VerificationScenario(name: "Interaction/autoAdvanceInactive", run: InteractionScenarios.autoAdvanceIgnoresInactiveTime),
+        VerificationScenario(name: "Interaction/autoAdvanceRemainder", run: InteractionScenarios.autoAdvanceCarriesRemainder),
+        VerificationScenario(name: "Interaction/autoAdvanceStall", run: InteractionScenarios.autoAdvanceClampsLongStalls),
+        VerificationScenario(name: "Interaction/autoAdvanceZeroWPM", run: InteractionScenarios.autoAdvanceZeroWPM)
     ]
 }

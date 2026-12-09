@@ -1,0 +1,759 @@
+import AppKit
+import Combine
+import Foundation
+import SubtleCore
+import SwiftUI
+
+enum PresentationStatusKind: Equatable {
+    case idle
+    case active
+    case holding
+    case complete
+    case error
+}
+
+/// Central coordinator for the teleprompter.
+///
+/// Owns the stores, speech pipeline, alignment engine, overlay window, global
+/// hotkeys, and presentation activity. SwiftUI views observe this object; the
+/// alignment and persistence logic stay in `SubtleCore`.
+@MainActor
+final class AppState: ObservableObject {
+
+    static let shared = AppState()
+
+    let settingsStore: AppSettingsStore
+    let scriptStore: ScriptStore
+    let speechEngine: OfflineSpeechEngine
+    let permissions: PermissionsManager
+    let windowManager: WindowManager
+
+    private(set) lazy var hotkeys = GlobalHotkeyManager()
+    private(set) lazy var overlayController = NotchWindowController(settings: settingsStore.settings)
+
+    @Published private(set) var settings: AppSettings
+    @Published private(set) var tokenizedScript: TokenizedScript?
+    @Published private(set) var currentScript: Script?
+    @Published private(set) var cursorIndex: Int = 0
+    @Published private(set) var alignmentState: AlignmentState = .idle
+    @Published private(set) var progress: Double = 0
+    @Published private(set) var isPresenting = false
+    @Published private(set) var statusMessage = "Ready"
+    @Published private(set) var isMicSilent = false
+    @Published private(set) var isOverlayVisible = false
+    @Published private(set) var availableInputDevices: [AudioInputDevice] = []
+    @Published private(set) var hotkeyWarning: String?
+
+    private var alignmentEngine: ScriptAlignmentEngine?
+    private let activity = PresentationActivity()
+    private var timedAdvanceTask: Task<Void, Never>?
+    private var autoAdvance = AutoAdvanceAccumulator()
+    private var lastTickTime: TimeInterval = 0
+    private var cancellables: Set<AnyCancellable> = []
+    private var didStart = false
+    private var lastLoadedScriptID: UUID?
+    private var lastLoadedBody: String?
+    private var lastErrorMessage: String?
+    private var lastRegisteredHotkeys: [String: Hotkey]?
+    private var wakeObserver: NSObjectProtocol?
+    private var activationObserver: NSObjectProtocol?
+
+    private init() {
+        let settingsStore = AppSettingsStore()
+        let scriptStore = ScriptStore()
+
+        self.settingsStore = settingsStore
+        self.scriptStore = scriptStore
+        self.settings = settingsStore.settings
+        self.speechEngine = OfflineSpeechEngine(
+            localeIdentifier: settingsStore.settings.speechLocaleIdentifier
+        )
+        self.permissions = PermissionsManager(
+            localeIdentifier: settingsStore.settings.speechLocaleIdentifier
+        )
+        self.windowManager = WindowManager()
+    }
+
+    // MARK: - Lifecycle
+
+    func start() {
+        guard !didStart else { return }
+        didStart = true
+
+        overlayController.setRootView(
+            AnyView(NotchOverlayView(appState: self, controller: overlayController))
+        )
+        overlayController.$isVisible
+            .sink { [weak self] visible in
+                Task { @MainActor in
+                    self?.isOverlayVisible = visible
+                }
+            }
+            .store(in: &cancellables)
+
+        wireHotkeys()
+        wireSpeech()
+        wireStores()
+        observeWake()
+
+        permissions.refresh()
+        refreshAudioDevices()
+        applySettings(settingsStore.settings, initial: true)
+        loadSelectedScript(resetCursor: true)
+        overlayController.show(expanded: false, animated: false)
+
+        let arguments = CommandLine.arguments
+        let skipOnboarding = arguments.contains("--skip-onboarding")
+
+        if !settingsStore.settings.hasCompletedOnboarding, !skipOnboarding {
+            windowManager.showOnboarding(appState: self)
+        }
+        if arguments.contains("--open-editor") {
+            windowManager.showEditor(appState: self)
+        }
+        if arguments.contains("--open-settings") {
+            windowManager.showSettings(appState: self)
+        }
+        if arguments.contains("--show-overlay") {
+            overlayController.isPinned = true
+            overlayController.show(expanded: true)
+        }
+    }
+
+    func shutdown() {
+        pausePresentation()
+        stopTimedAdvance()
+        hotkeys.unregisterAll()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
+        }
+        saveNow()
+    }
+
+    func saveNow() {
+        settingsStore.saveNow()
+        scriptStore.saveNow()
+    }
+
+    // MARK: - Wiring
+
+    private func wireHotkeys() {
+        hotkeys.onAction = { [weak self] action in
+            Task { @MainActor in
+                self?.performHotkey(action)
+            }
+        }
+        hotkeys.onRegistrationError = { [weak self] action, status in
+            Task { @MainActor in
+                self?.hotkeyWarning = "Could not register \(action.displayName) (OSStatus \(status))."
+            }
+        }
+    }
+
+    private func wireSpeech() {
+        speechEngine.transcriptHandler = { [weak self] transcript in
+            Task { @MainActor in
+                self?.handleTranscript(transcript)
+            }
+        }
+
+        speechEngine.$status
+            .sink { [weak self] status in
+                Task { @MainActor in
+                    self?.handleSpeechStatus(status)
+                }
+            }
+            .store(in: &cancellables)
+
+        speechEngine.capture.$isMicSilent
+            .sink { [weak self] silent in
+                Task { @MainActor in
+                    self?.isMicSilent = silent
+                    if silent, self?.isPresenting == true {
+                        self?.statusMessage = "Microphone is silent"
+                    }
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func wireStores() {
+        settingsStore.$settings
+            .dropFirst()
+            .sink { [weak self] newSettings in
+                Task { @MainActor in
+                    self?.applySettings(newSettings, initial: false)
+                }
+            }
+            .store(in: &cancellables)
+
+        scriptStore.$library
+            .dropFirst()
+            .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
+            .sink { [weak self] library in
+                Task { @MainActor in
+                    self?.handleLibraryChange(library)
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func observeWake() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleWake()
+            }
+        }
+
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.permissions.refresh()
+            }
+        }
+    }
+
+    // MARK: - Settings
+
+    private func applySettings(_ newSettings: AppSettings, initial: Bool) {
+        let previous = settings
+        settings = newSettings
+
+        overlayController.apply(settings: newSettings)
+        speechEngine.apply(settings: newSettings)
+        speechEngine.capture.setVADSensitivity(newSettings.vadSensitivity)
+        permissions.updateLocale(newSettings.speechLocaleIdentifier)
+        alignmentEngine?.configuration.matchThreshold = newSettings.alignmentStrictness
+
+        if initial || lastRegisteredHotkeys != newSettings.hotkeys {
+            lastRegisteredHotkeys = newSettings.hotkeys
+            hotkeyWarning = nil
+            hotkeys.register(bindings: newSettings.hotkeys)
+        }
+
+        guard !initial else { return }
+
+        if previous.inputDeviceUID != newSettings.inputDeviceUID {
+            refreshAudioDevices()
+        }
+        if isPresenting, previous.mode != newSettings.mode {
+            restartActiveMode()
+        }
+    }
+
+    private func handleWake() {
+        permissions.refresh()
+        if isPresenting {
+            restartActiveMode()
+        }
+    }
+
+    // MARK: - Presentation control
+
+    func startPresentation() {
+        guard let script = currentScript,
+              !script.isEmpty,
+              let tokenized = tokenizedScript,
+              !tokenized.isEmpty
+        else {
+            statusMessage = "Add a script to begin"
+            windowManager.showEditor(appState: self)
+            return
+        }
+        guard !isPresenting else { return }
+
+        if alignmentEngine?.isFinished == true {
+            resetToTop()
+        }
+
+        lastErrorMessage = nil
+        isPresenting = true
+        statusMessage = "Starting…"
+        overlayController.isPinned = true
+        overlayController.show(expanded: true, animated: false)
+        activity.begin()
+        autoAdvance.reset()
+        lastTickTime = ProcessInfo.processInfo.systemUptime
+        alignmentEngine?.beginNewRecognitionSession()
+
+        Task { await startActiveAudio() }
+    }
+
+    func pausePresentation() {
+        guard isPresenting else { return }
+
+        isPresenting = false
+        stopTimedAdvance()
+        speechEngine.stop()
+        speechEngine.capture.stop()
+        activity.end()
+        overlayController.isPinned = false
+        statusMessage = "Paused"
+    }
+
+    func togglePresentation() {
+        if isPresenting {
+            pausePresentation()
+        } else {
+            startPresentation()
+        }
+    }
+
+    func resetToTop() {
+        alignmentEngine?.reset()
+        alignmentEngine?.synchronizeTranscript(speechEngine.transcript)
+        autoAdvance.reset()
+        syncCursorFromEngine()
+
+        if isPresenting {
+            statusMessage = settings.mode == .voiceSync ? "Listening" : "Reset"
+        } else {
+            statusMessage = "Ready"
+        }
+    }
+
+    func nudge(by delta: Int) {
+        alignmentEngine?.nudge(by: delta)
+        syncCursorFromEngine()
+    }
+
+    func cycleMode() {
+        let modes = PresentationMode.allCases
+        guard let index = modes.firstIndex(of: settings.mode) else { return }
+        let next = modes[(index + 1) % modes.count]
+        settingsStore.settings.mode = next
+        statusMessage = next.displayName
+    }
+
+    func toggleOverlay() {
+        if overlayController.isVisible {
+            hideOverlay()
+        } else {
+            showOverlay()
+        }
+    }
+
+    func showOverlay() {
+        overlayController.show(expanded: true, animated: false)
+    }
+
+    func hideOverlay() {
+        pausePresentation()
+        overlayController.hide()
+        statusMessage = "Ready"
+    }
+
+    func presentCurrentScript() {
+        if let script = scriptStore.selectedScript,
+           script.id != lastLoadedScriptID || script.body != lastLoadedBody {
+            loadScript(script, resetCursor: true)
+        }
+        overlayController.show(expanded: true, animated: false)
+        startPresentation()
+    }
+
+    func pasteAndPresent() {
+        guard let text = NSPasteboard.general.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !text.isEmpty
+        else {
+            statusMessage = "Clipboard is empty"
+            return
+        }
+
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        let script = scriptStore.createScript(
+            title: "Pasted \(formatter.string(from: Date()))",
+            body: text
+        )
+        scriptStore.select(script.id)
+        loadScript(script, resetCursor: true)
+        overlayController.show(expanded: true, animated: false)
+        startPresentation()
+    }
+
+    // MARK: - Mode pipeline
+
+    private func startActiveAudio() async {
+        stopTimedAdvance()
+        let mode = settings.mode
+
+        switch mode {
+        case .voiceSync:
+            alignmentEngine?.beginNewRecognitionSession()
+            await speechEngine.start()
+            guard isPresenting else {
+                speechEngine.stop()
+                return
+            }
+            if speechEngine.status.isListening {
+                statusMessage = "Listening"
+            } else {
+                handleSpeechStatus(speechEngine.status)
+            }
+
+        case .vadPace:
+            speechEngine.stop()
+            do {
+                try await speechEngine.capture.start()
+                guard isPresenting else {
+                    speechEngine.capture.stop()
+                    return
+                }
+                statusMessage = "Listening"
+                startTimedAdvance(useVAD: true)
+            } catch {
+                failPresentation(error.localizedDescription)
+            }
+
+        case .fixedWPM:
+            speechEngine.stop()
+            statusMessage = "Scrolling"
+            startTimedAdvance(useVAD: false)
+
+        case .manual:
+            speechEngine.stop()
+            statusMessage = "Manual"
+        }
+    }
+
+    private func restartActiveMode() {
+        guard isPresenting else { return }
+
+        stopTimedAdvance()
+        speechEngine.stop()
+        speechEngine.capture.stop()
+        autoAdvance.reset()
+        lastTickTime = ProcessInfo.processInfo.systemUptime
+
+        Task { await startActiveAudio() }
+    }
+
+    private func startTimedAdvance(useVAD: Bool) {
+        timedAdvanceTask?.cancel()
+        autoAdvance.reset()
+        lastTickTime = ProcessInfo.processInfo.systemUptime
+
+        timedAdvanceTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard !Task.isCancelled, let self, self.isPresenting else { return }
+                self.tickAutoAdvance(useVAD: useVAD)
+            }
+        }
+    }
+
+    private func tickAutoAdvance(useVAD: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let delta = min(max(now - lastTickTime, 0), 0.25)
+        lastTickTime = now
+
+        let isActive = useVAD ? speechEngine.capture.isSpeaking : true
+        let words = autoAdvance.advance(
+            deltaTime: delta,
+            wordsPerMinute: settings.wordsPerMinute,
+            isActive: isActive
+        )
+        guard words > 0, let engine = alignmentEngine else { return }
+
+        engine.nudge(by: words)
+        syncCursorFromEngine()
+
+        if engine.isFinished {
+            finishPresentation()
+        }
+    }
+
+    private func stopTimedAdvance() {
+        timedAdvanceTask?.cancel()
+        timedAdvanceTask = nil
+    }
+
+    private func finishPresentation() {
+        guard isPresenting else { return }
+
+        isPresenting = false
+        stopTimedAdvance()
+        speechEngine.stop()
+        speechEngine.capture.stop()
+        activity.end()
+        overlayController.isPinned = false
+        statusMessage = "Complete"
+    }
+
+    private func failPresentation(_ message: String) {
+        lastErrorMessage = message
+        isPresenting = false
+        stopTimedAdvance()
+        speechEngine.stop()
+        speechEngine.capture.stop()
+        activity.end()
+        overlayController.isPinned = false
+        statusMessage = message
+    }
+
+    // MARK: - Speech handling
+
+    private func handleTranscript(_ transcript: String) {
+        guard isPresenting, settings.mode == .voiceSync, let engine = alignmentEngine else {
+            return
+        }
+
+        let update = engine.feedTranscript(transcript)
+        cursorIndex = update.cursorIndex
+        alignmentState = update.state
+        progress = engine.progress
+
+        switch update.state {
+        case .finished:
+            statusMessage = "Complete"
+            finishPresentation()
+        case .holding:
+            statusMessage = "Ad-lib hold"
+        case .listening:
+            if isPresenting {
+                statusMessage = "Listening"
+            }
+        case .idle:
+            break
+        }
+    }
+
+    private func handleSpeechStatus(_ status: SpeechEngineStatus) {
+        switch status {
+        case .listening, .rollingOver:
+            if isPresenting {
+                statusMessage = alignmentState == .holding ? "Ad-lib hold" : "Listening"
+            }
+
+        case .permissionDenied:
+            let message = "Speech recognition permission was denied. Enable it in System Settings."
+            lastErrorMessage = message
+            statusMessage = message
+            if isPresenting {
+                failPresentation(message)
+            }
+
+        case .unavailable(let message), .error(let message):
+            lastErrorMessage = message
+            statusMessage = message
+            if isPresenting {
+                failPresentation(message)
+            }
+
+        case .requestingPermission, .starting:
+            if isPresenting {
+                statusMessage = "Starting…"
+            }
+
+        case .idle, .stopped:
+            if !isPresenting,
+               lastErrorMessage == nil,
+               statusMessage != "Complete",
+               statusMessage != "Paused" {
+                statusMessage = "Ready"
+            }
+        }
+    }
+
+    // MARK: - Scripts
+
+    private func loadSelectedScript(resetCursor: Bool) {
+        guard let script = scriptStore.selectedScript else {
+            currentScript = nil
+            tokenizedScript = nil
+            alignmentEngine = nil
+            cursorIndex = 0
+            progress = 0
+            alignmentState = .idle
+            return
+        }
+        loadScript(script, resetCursor: resetCursor)
+    }
+
+    private func loadScript(_ script: Script, resetCursor: Bool) {
+        let tokenized = ScriptTokenizer().tokenize(script.body)
+        let configuration = AlignmentConfiguration(matchThreshold: settings.alignmentStrictness)
+        let engine = ScriptAlignmentEngine(script: tokenized, configuration: configuration)
+
+        if !resetCursor, let previous = alignmentEngine {
+            engine.setCursor(to: min(previous.cursorIndex, tokenized.tokens.count))
+        }
+
+        alignmentEngine = engine
+        tokenizedScript = tokenized
+        currentScript = script
+        lastLoadedScriptID = script.id
+        lastLoadedBody = script.body
+        syncCursorFromEngine()
+    }
+
+    private func syncCursorFromEngine() {
+        guard let engine = alignmentEngine else {
+            cursorIndex = 0
+            progress = 0
+            alignmentState = .idle
+            return
+        }
+        cursorIndex = engine.cursorIndex
+        progress = engine.progress
+        alignmentState = engine.state
+    }
+
+    private func handleLibraryChange(_ library: ScriptLibrary) {
+        guard let selected = library.selectedScript else {
+            if isPresenting {
+                pausePresentation()
+            }
+            currentScript = nil
+            tokenizedScript = nil
+            alignmentEngine = nil
+            cursorIndex = 0
+            progress = 0
+            alignmentState = .idle
+            return
+        }
+
+        if selected.id != lastLoadedScriptID {
+            if isPresenting {
+                pausePresentation()
+            }
+            loadScript(selected, resetCursor: true)
+        } else if selected.body != lastLoadedBody {
+            if isPresenting {
+                pausePresentation()
+            }
+            loadScript(selected, resetCursor: true)
+        } else {
+            currentScript = selected
+        }
+    }
+
+    // MARK: - Hotkey actions
+
+    private func performHotkey(_ action: HotkeyAction) {
+        switch action {
+        case .toggleOverlay:
+            toggleOverlay()
+        case .startPause:
+            togglePresentation()
+        case .reset:
+            resetToTop()
+        case .nudgeUp:
+            nudge(by: -1)
+        case .nudgeDown:
+            nudge(by: 1)
+        case .switchMode:
+            cycleMode()
+        }
+    }
+
+    // MARK: - Windows and devices
+
+    func selectScript(_ id: UUID?) {
+        if isPresenting {
+            pausePresentation()
+        }
+        scriptStore.select(id)
+        if let script = scriptStore.selectedScript {
+            loadScript(script, resetCursor: true)
+        } else {
+            loadSelectedScript(resetCursor: true)
+        }
+    }
+
+    func showEditor() {
+        windowManager.showEditor(appState: self)
+    }
+
+    func showSettings() {
+        windowManager.showSettings(appState: self)
+    }
+
+    func showOnboarding() {
+        permissions.refresh()
+        windowManager.showOnboarding(appState: self)
+    }
+
+    func completeOnboarding() {
+        settingsStore.settings.hasCompletedOnboarding = true
+        settingsStore.saveNow()
+        windowManager.closeOnboarding()
+        permissions.refresh()
+        overlayController.show(expanded: true, animated: false)
+    }
+
+    func refreshAudioDevices() {
+        availableInputDevices = AudioDeviceObserver.inputDevices()
+    }
+
+    func selectInputDevice(uid: String?) {
+        settingsStore.settings.inputDeviceUID = uid
+        speechEngine.capture.setPreferredInputDevice(uid: uid)
+        refreshAudioDevices()
+    }
+
+    func showAbout() {
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "Subtle",
+            .applicationVersion: SubtleCore.version,
+            .credits: NSAttributedString(
+                string: "A 100% offline teleprompter for the MacBook notch."
+            )
+        ])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: - Derived state
+
+    var hasScript: Bool {
+        tokenizedScript?.isEmpty == false
+    }
+
+    var isError: Bool {
+        lastErrorMessage != nil
+    }
+
+    var currentScriptTitle: String {
+        currentScript?.displayTitle ?? "No script"
+    }
+
+    var statusKind: PresentationStatusKind {
+        if lastErrorMessage != nil || isMicSilent {
+            return .error
+        }
+        if isPresenting {
+            switch alignmentState {
+            case .holding: return .holding
+            case .finished: return .complete
+            default: return .active
+            }
+        }
+        if statusMessage == "Complete" {
+            return .complete
+        }
+        if isOverlayVisible {
+            return .holding
+        }
+        return .idle
+    }
+
+    var menuBarSymbol: String {
+        if lastErrorMessage != nil {
+            return "exclamationmark.triangle"
+        }
+        return isPresenting ? "waveform" : "text.alignleft"
+    }
+}

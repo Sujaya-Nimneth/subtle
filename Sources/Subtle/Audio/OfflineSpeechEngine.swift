@@ -139,6 +139,12 @@ final class OfflineSpeechEngine: ObservableObject {
             return
         }
 
+        // A microphone test may have left the capture running with no buffer
+        // handler. Stop it so the new tap is installed with the speech handler.
+        if capture.isRunning {
+            capture.stop()
+        }
+
         isRunning = true
         isRollingOver = false
         restartAttempts = 0

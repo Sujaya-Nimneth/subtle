@@ -166,6 +166,31 @@ public enum NotchGeometryScenarios {
         try expectEqual(layout.hoverStripFrame.width, 180)
     }
 
+    public static func menuBarHeightWinsOverNotchInset() throws {
+        let metrics = ScreenMetrics(
+            frame: CGRect(x: 0, y: 0, width: 1470, height: 956),
+            visibleFrame: CGRect(x: 0, y: 48, width: 1470, height: 874),
+            safeAreaTop: 32,
+            auxiliaryTopLeftArea: CGRect(x: 0, y: 924, width: 645.5, height: 32),
+            auxiliaryTopRightArea: CGRect(x: 824.5, y: 924, width: 645.5, height: 32),
+            displayID: 1,
+            name: "Test Display"
+        )
+        let layout = NotchGeometryCalculator.layout(
+            for: metrics,
+            expandedContentWidth: 520,
+            expandedContentHeight: 300
+        )
+
+        try expect(layout.hasPhysicalNotch)
+        try expectEqual(layout.notchFrame, CGRect(x: 645.5, y: 924, width: 179, height: 32))
+        // The menu bar is 34 pt tall, so content starts below it rather than
+        // under the 32 pt notch inset.
+        try expectEqual(layout.contentTopInset, 34)
+        try expectEqual(layout.expandedFrame.height, 334)
+        try expectEqual(layout.expandedFrame.minY, 622)
+    }
+
     // MARK: - Helpers
 
     private static func makeMetrics(

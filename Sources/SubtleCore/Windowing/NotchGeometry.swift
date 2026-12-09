@@ -101,7 +101,11 @@ public enum NotchGeometryCalculator {
             )
             : .zero
 
-        let contentTopInset = hasNotch ? notchHeight : fallbackTopInset
+        let menuBarHeight = max(
+            0,
+            min(metrics.frame.maxY - metrics.visibleFrame.maxY, 60)
+        )
+        let contentTopInset = max(hasNotch ? notchHeight : fallbackTopInset, menuBarHeight)
         let maximumWidth = max(200, screen.width - screenEdgeMargin * 2)
 
         var expandedWidth = max(
