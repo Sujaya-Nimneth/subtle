@@ -39,8 +39,8 @@ outgoing network connections is explicitly disabled.
 ## Build & Run (SwiftPM)
 
 ```bash
-# Run the unit test suite
-swift test
+# Run the full verification suite (works with Command Line Tools alone)
+Scripts/test.sh
 
 # Build a signed Subtle.app (release) into build/Subtle.app
 Scripts/build-app.sh release
@@ -48,6 +48,23 @@ Scripts/build-app.sh release
 # Or build and launch in one step
 Scripts/run-app.sh debug
 ```
+
+## Testing
+
+Subtle uses two runners over one shared set of behavioral scenarios:
+
+| Command | Framework | When it runs |
+| --- | --- | --- |
+| `Scripts/test.sh` | none (framework-free) | always — the default local gate |
+| `swift run SubtleVerification` | none | when you want the 53 checks alone |
+| `swift test` | XCTest | Xcode 16+ and CI |
+
+The Command Line Tools ship XCTest only as a runtime, not as a Swift module, so the
+XCTest suite is compiled under full Xcode. `SubtleCoreTestSupport` contains the
+scenario bodies once; both the XCTest suite and `SubtleVerification` call into it,
+so local runs and CI exercise identical behavior. The XCTest suite covers normal
+reading, stutters, fillers, skipped sentences, ad-libs, homophones, spoken
+numbers/currency, cues, stop-word anti-jump protection, and recognition rollover.
 
 The build script assembles a proper `.app` bundle with `Info.plist` and the App Sandbox
 entitlements, then ad-hoc signs it. For local debugging without the sandbox, pass
@@ -88,6 +105,8 @@ Sources/
 │       ├── ScriptStore.swift           JSON persistence in Application Support
 │       ├── AppSettings.swift           Codable preferences
 │       └── Hotkey.swift                Key code + modifier model
+├── SubtleCoreTestSupport/      Shared behavioral scenarios (no test framework)
+├── SubtleVerification/         Framework-free local test runner
 ├── Subtle/                     AppKit + SwiftUI application
 │   ├── App/                    Entry point, app state, activity assertions
 │   ├── Windowing/              ScreenGeometry, NotchPanel, window controller
@@ -95,7 +114,7 @@ Sources/
 │   ├── Hotkeys/                Carbon global hotkeys + recorder UI
 │   ├── Permissions/            Mic/speech checklist and deep links
 │   └── UI/                     Overlay, editor, settings, onboarding
-└── Tests/                      XCTest suite for SubtleCore
+└── Tests/                      XCTest suite for SubtleCore (Xcode/CI)
 ```
 
 The application is MVVM: `AppState` owns the presentation pipeline; SwiftUI views observe

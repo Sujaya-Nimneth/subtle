@@ -1,11 +1,12 @@
-import Testing
-@testable import SubtleCore
+#if canImport(XCTest)
+import XCTest
+import SubtleCore
 
-@Suite("Package metadata")
-struct MetadataTests {
-    @Test func versionMetadataIsPresent() {
-        #expect(!SubtleCore.version.isEmpty)
-        #expect(SubtleCore.bundleIdentifier == "com.sujaya.subtle")
-        #expect(SubtleCore.displayName == "Subtle")
+final class MetadataTests: XCTestCase {
+    func testVersionMetadataIsPresent() {
+        XCTAssertFalse(SubtleCore.version.isEmpty)
+        XCTAssertEqual(SubtleCore.bundleIdentifier, "com.sujaya.subtle")
+        XCTAssertEqual(SubtleCore.displayName, "Subtle")
     }
 }
+#endif
