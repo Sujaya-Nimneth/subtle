@@ -252,6 +252,21 @@ public enum AlignmentScenarios {
 
     // MARK: - Manual control and edge cases
 
+    public static func synchronizeTranscriptSkipsOldSpeech() throws {
+        let engine = makeEngine("one two three four five")
+        _ = engine.feedTranscript("one two three")
+
+        engine.reset()
+        engine.synchronizeTranscript("one two three")
+
+        let update = engine.feedTranscript("one two three five")
+        try expectEqual(
+            update.cursorIndex,
+            0,
+            "old speech must not be replayed against a fresh cursor"
+        )
+    }
+
     public static func resetsAndNudges() throws {
         let engine = makeEngine("one two three four five")
         let update = engine.process(words("one two three"))
