@@ -8,6 +8,8 @@ let package = Package(
     ],
     products: [
         .library(name: "SubtleCore", targets: ["SubtleCore"]),
+        // Exposed for the XCTest target in the XcodeGen project.
+        .library(name: "SubtleCoreTestSupport", targets: ["SubtleCoreTestSupport"]),
         .executable(name: "Subtle", targets: ["Subtle"]),
         .executable(name: "SubtleVerification", targets: ["SubtleVerification"])
     ],
