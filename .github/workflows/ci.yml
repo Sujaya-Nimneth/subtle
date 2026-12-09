@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  push:
-    branches: [main, testing-main]
-  pull_request:
+  # Manual by default: hosted macOS runner minutes may not be available on every
+  # account. Add push/pull_request triggers when Actions minutes are available.
+  workflow_dispatch:
 
 jobs:
   test-and-build:
