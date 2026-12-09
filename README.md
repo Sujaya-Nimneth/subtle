@@ -56,7 +56,7 @@ Subtle uses two runners over one shared set of behavioral scenarios:
 | Command | Framework | When it runs |
 | --- | --- | --- |
 | `Scripts/test.sh` | none (framework-free) | always — the default local gate |
-| `swift run SubtleVerification` | none | when you want the 76 checks alone |
+| `swift run SubtleVerification` | none | when you want the 84 checks alone |
 | `swift test` | XCTest | Xcode 16+ and CI |
 
 The Command Line Tools ship XCTest only as a runtime, not as a Swift module, so the
@@ -100,17 +100,25 @@ Sources/
 │   │   ├── ScriptTokenizer.swift       Script → tokens with source ranges
 │   │   ├── FuzzyMatcher.swift          Levenshtein + phonetic similarity
 │   │   └── ScriptAlignmentEngine.swift Sliding-window cursor alignment
-│   └── Models/
-│       ├── Script.swift                Script document + statistics
-│       ├── ScriptStore.swift           JSON persistence in Application Support
-│       ├── AppSettings.swift           Codable preferences
-│       └── Hotkey.swift                Key code + modifier model
+│   ├── Audio/
+│   │   ├── VADDetector.swift           RMS voice activity detection
+│   │   ├── TranscriptAssembler.swift   Overlap-safe session merging
+│   │   └── SpeechSessionPlanner.swift  45–50s rollover policy
+│   ├── Models/
+│   │   ├── Script.swift                Script document + statistics
+│   │   ├── ScriptLibrary.swift         Atomic JSON library + recovery
+│   │   ├── ScriptStore.swift           Observable wrapper with autosave
+│   │   ├── AppSettings.swift           Forgiving Codable preferences
+│   │   ├── AppSettingsStore.swift      Observable settings persistence
+│   │   └── Hotkey.swift                Key code + modifier model
+│   └── Windowing/
+│       └── NotchGeometry.swift         Pure notch/fallback geometry
 ├── SubtleCoreTestSupport/      Shared behavioral scenarios (no test framework)
 ├── SubtleVerification/         Framework-free local test runner
 ├── Subtle/                     AppKit + SwiftUI application
 │   ├── App/                    Entry point, app state, activity assertions
 │   ├── Windowing/              ScreenGeometry, NotchPanel, window controller
-│   ├── Audio/                  Capture, VAD, on-device speech, rollover
+│   ├── Audio/                  Device observer, capture, on-device speech
 │   ├── Hotkeys/                Carbon global hotkeys + recorder UI
 │   ├── Permissions/            Mic/speech checklist and deep links
 │   └── UI/                     Overlay, editor, settings, onboarding
