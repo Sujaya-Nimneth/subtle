@@ -1,4 +1,4 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
@@ -29,5 +29,8 @@ let package = Package(
             dependencies: ["SubtleCore"],
             path: "Tests/SubtleCoreTests"
         )
-    ]
+    ],
+    // Stay in Swift 5 language mode for source compatibility with Swift 5.10
+    // toolchains while still using the Swift 6 package manifest.
+    swiftLanguageModes: [.v5]
 )

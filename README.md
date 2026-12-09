@@ -32,8 +32,9 @@ outgoing network connections is explicitly disabled.
 ## Requirements
 
 - macOS 14.0 Sonoma or later (Apple Silicon or Intel)
-- Swift 5.10+ toolchain
-- Xcode 15+ (optional, for the Xcode project workflow) or just the Command Line Tools
+- Swift 6.0+ toolchain (Xcode 16+ or the Swift 6 Command Line Tools)
+- Xcode (optional, for the `.xcodeproj` workflow) — the Command Line Tools alone
+  are enough to build and test the package
 
 ## Build & Run (SwiftPM)
 
