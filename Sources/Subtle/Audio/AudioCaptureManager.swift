@@ -98,6 +98,12 @@ final class AudioCaptureManager: ObservableObject {
         }
     }
 
+    func setVADSensitivity(_ value: Double) {
+        var configuration = vad.configuration
+        configuration.sensitivity = min(max(value, 0), 1)
+        vad.configuration = configuration
+    }
+
     func start() async throws {
         guard !isRunning else { return }
 
