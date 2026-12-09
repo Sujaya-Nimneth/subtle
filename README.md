@@ -1,5 +1,114 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center"><img src="assets/icon.svg" width="96" height="96" alt="Subtle icon"></p>
 
-# subtle
+<h1 align="center">Subtle</h1>
 
-Created in [T3 Code](https://t3.codes).
+<p align="center">A 100% offline teleprompter that lives in your MacBook notch and follows your voice.</p>
+
+---
+
+Subtle is a native macOS presentation teleprompter. It renders a compact, notch-hugging
+overlay above every other window, listens to you speak using Apple's **on-device** speech
+recognition, and smoothly scrolls your script in real time. There are no accounts, no API
+keys, no analytics, and no network access of any kind — the App Sandbox entitlement for
+outgoing network connections is explicitly disabled.
+
+## Highlights
+
+- **Notch-native overlay** — borderless `NSPanel` positioned from the hardware notch geometry,
+  visible across Spaces and over full-screen Keynote/PowerPoint/browser presentations.
+- **Screen-share stealth** — `NSWindow.sharingType = .none` hides the overlay from Zoom,
+  Teams, Meet, OBS, and macOS screen recordings (on by default, toggleable).
+- **Fully offline voice tracking** — `SFSpeechRecognizer` with
+  `requiresOnDeviceRecognition = true` fed by `AVAudioEngine`, with a seamless
+  45–50 second session rollover that never drops the cursor.
+- **Fault-tolerant alignment** — a pure-Swift `ScriptAlignmentEngine` that handles stutters,
+  filler words, skipped sentences, ad-libs, homophones, spoken numbers, currencies, and
+  non-spoken stage cues.
+- **Graceful fallbacks** — VAD-paced auto-scroll, fixed-WPM, and manual modes keep you
+  presenting even if dictation assets are missing or the microphone fails.
+- **Menu bar + script library** — write, paste, import, autosave, and switch scripts;
+  global Carbon hotkeys work while Keynote has focus.
+
+## Requirements
+
+- macOS 14.0 Sonoma or later (Apple Silicon or Intel)
+- Swift 5.10+ toolchain
+- Xcode 15+ (optional, for the Xcode project workflow) or just the Command Line Tools
+
+## Build & Run (SwiftPM)
+
+```bash
+# Run the unit test suite
+swift test
+
+# Build a signed Subtle.app (release) into build/Subtle.app
+Scripts/build-app.sh release
+
+# Or build and launch in one step
+Scripts/run-app.sh debug
+```
+
+The build script assembles a proper `.app` bundle with `Info.plist` and the App Sandbox
+entitlements, then ad-hoc signs it. For local debugging without the sandbox, pass
+`--no-sandbox`:
+
+```bash
+Scripts/build-app.sh debug --no-sandbox
+```
+
+## Xcode workflow
+
+The package opens directly in Xcode (`File ▸ Open… ▸ Package.swift`) for editing and tests.
+To produce a conventional `.xcodeproj` with the app bundle, use the included XcodeGen spec:
+
+```bash
+brew install xcodegen
+xcodegen generate
+open Subtle.xcodeproj
+```
+
+See [docs/BUILD_AND_VERIFY.md](docs/BUILD_AND_VERIFY.md) for the full build-verification
+guide, including offline validation and screen-share stealth testing.
+
+## Architecture
+
+```
+Sources/
+├── SubtleCore/                 Pure Foundation — no UI, fully unit-tested
+│   ├── Alignment/
+│   │   ├── TextNormalizer.swift        Case/diacritic/punctuation folding
+│   │   ├── NumberExpander.swift        "2026", "$50", "35%" → spoken words
+│   │   ├── CueParser.swift             [PAUSE], // comments, # headers
+│   │   ├── ScriptTokenizer.swift       Script → tokens with source ranges
+│   │   ├── FuzzyMatcher.swift          Levenshtein + phonetic similarity
+│   │   └── ScriptAlignmentEngine.swift Sliding-window cursor alignment
+│   └── Models/
+│       ├── Script.swift                Script document + statistics
+│       ├── ScriptStore.swift           JSON persistence in Application Support
+│       ├── AppSettings.swift           Codable preferences
+│       └── Hotkey.swift                Key code + modifier model
+├── Subtle/                     AppKit + SwiftUI application
+│   ├── App/                    Entry point, app state, activity assertions
+│   ├── Windowing/              ScreenGeometry, NotchPanel, window controller
+│   ├── Audio/                  Capture, VAD, on-device speech, rollover
+│   ├── Hotkeys/                Carbon global hotkeys + recorder UI
+│   ├── Permissions/            Mic/speech checklist and deep links
+│   └── UI/                     Overlay, editor, settings, onboarding
+└── Tests/                      XCTest suite for SubtleCore
+```
+
+The application is MVVM: `AppState` owns the presentation pipeline; SwiftUI views observe
+published state; all alignment and persistence logic lives in `SubtleCore` where it is
+covered by deterministic tests.
+
+## Privacy
+
+- Microphone audio is consumed in memory by the speech recognizer and immediately discarded.
+- Speech recognition is forced on-device; the app fails closed rather than using the network.
+- Scripts and settings live only in `~/Library/Application Support/Subtle` and
+  `UserDefaults` on this Mac.
+- No network client entitlement, no analytics, no telemetry, no third-party SDKs.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
