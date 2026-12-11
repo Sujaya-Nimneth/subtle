@@ -19,11 +19,44 @@ jobs:
       - name: Toolchain
         run: swift --version
 
+      - name: Verify generated Xcode state is untracked
+        run: |
+          if git ls-files --error-unmatch \
+              Subtle.xcodeproj/project.xcworkspace/contents.xcworkspacedata \
+              >/dev/null 2>&1; then
+            echo "error: generated Xcode workspace file is tracked" >&2
+            exit 1
+          fi
+
+      - name: Validate entitlements plist
+        run: plutil -lint Resources/Subtle.entitlements
+
       - name: Behavioral verification
         run: swift run SubtleVerification
 
       - name: XCTest suite
         run: swift test
 
-      - name: Build signed app bundle
-        run: Scripts/build-app.sh release --no-sandbox
+      - name: Build and verify unsandboxed app bundle
+        run: |
+          Scripts/build-app.sh release --no-sandbox
+          codesign --verify --deep --strict build/Subtle.app
+          codesign -d --entitlements :- build/Subtle.app > /tmp/unsandboxed-entitlements.plist 2>/dev/null || true
+          if [[ -s /tmp/unsandboxed-entitlements.plist ]] \
+              && /usr/libexec/PlistBuddy -c "Print :com.apple.security.app-sandbox" \
+                  /tmp/unsandboxed-entitlements.plist >/dev/null 2>&1; then
+            echo "error: unsandboxed build unexpectedly carries the sandbox entitlement" >&2
+            exit 1
+          fi
+
+      - name: Build and verify sandboxed app bundle
+        run: |
+          SANDBOX=1 Scripts/build-app.sh release
+          codesign --verify --deep --strict build/Subtle.app
+          codesign -d --entitlements :- build/Subtle.app > /tmp/sandboxed-entitlements.plist 2>/dev/null
+          /usr/libexec/PlistBuddy -c "Print :com.apple.security.app-sandbox" \
+              /tmp/sandboxed-entitlements.plist | grep -qx true
+          /usr/libexec/PlistBuddy -c "Print :com.apple.security.device.audio-input" \
+              /tmp/sandboxed-entitlements.plist | grep -qx true
+          /usr/libexec/PlistBuddy -c "Print :com.apple.security.network.client" \
+              /tmp/sandboxed-entitlements.plist | grep -qx false

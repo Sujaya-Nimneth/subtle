@@ -8,21 +8,42 @@
 #
 # Environment:
 #   SANDBOX=0   Skip App Sandbox entitlements (useful for local debugging).
+#               Defaults to 1. `--no-sandbox` is equivalent to SANDBOX=0 and
+#               may appear in any argument position.
 #
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CONFIG="${1:-release}"
-SANDBOX=1
+CONFIG="release"
+SANDBOX="${SANDBOX:-1}"
 
-if [[ "${2:-}" == "--no-sandbox" || "${SANDBOX_OVERRIDE:-}" == "0" ]]; then
-    SANDBOX=0
-fi
+for argument in "$@"; do
+    case "$argument" in
+        debug|release)
+            CONFIG="$argument"
+            ;;
+        --no-sandbox)
+            SANDBOX=0
+            ;;
+        "")
+            # Callers such as run-app.sh may forward an empty placeholder.
+            ;;
+        *)
+            echo "error: unknown argument '$argument'" >&2
+            echo "usage: $0 [debug|release] [--no-sandbox]" >&2
+            exit 2
+            ;;
+    esac
+done
 
-if [[ "$CONFIG" != "debug" && "$CONFIG" != "release" ]]; then
-    echo "error: configuration must be 'debug' or 'release'" >&2
-    exit 2
-fi
+case "$SANDBOX" in
+    0|1)
+        ;;
+    *)
+        echo "error: SANDBOX must be 0 or 1 (got '$SANDBOX')" >&2
+        exit 2
+        ;;
+esac
 
 APP_NAME="Subtle"
 APP="$ROOT/build/$APP_NAME.app"

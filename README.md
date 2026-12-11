@@ -52,10 +52,11 @@ Scripts/run-app.sh debug
 
 The build script assembles a proper `.app` bundle with `Info.plist`, the app icon,
 and the App Sandbox entitlements, then ad-hoc signs it. For local debugging without
-the sandbox, pass `--no-sandbox`:
+the sandbox, pass `--no-sandbox` (in any argument position) or set `SANDBOX=0`:
 
 ```bash
 Scripts/build-app.sh debug --no-sandbox
+SANDBOX=0 Scripts/build-app.sh debug
 ```
 
 ## Testing
