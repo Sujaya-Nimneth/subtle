@@ -37,10 +37,13 @@ Scripts/run-app.sh debug
 
 The build script assembles a real `.app` bundle with `Info.plist`, the App Sandbox
 entitlements, and the app icon, then ad-hoc signs it. To run without the sandbox
-while debugging:
+while debugging, pass `--no-sandbox` (in any argument position) or set
+`SANDBOX=0`:
 
 ```bash
 Scripts/build-app.sh debug --no-sandbox
+Scripts/build-app.sh --no-sandbox debug
+SANDBOX=0 Scripts/build-app.sh debug
 ```
 
 ## Testing
