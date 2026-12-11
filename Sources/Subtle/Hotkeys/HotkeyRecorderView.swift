@@ -10,10 +10,24 @@ final class HotkeyRecorderModel: ObservableObject {
     @Published var isRecording = false
     @Published var capturedHotkey: Hotkey?
 
+    /// Global hotkeys are suspended for the duration of a recording so their
+    /// Carbon handler cannot intercept the chord being captured.
+    var hotkeys: GlobalHotkeyManager? {
+        get { hotkeyManager }
+        set { hotkeyManager = newValue }
+    }
+
+    /// Nonisolated mirrors so `deinit` (which is never actor-isolated) can
+    /// restore the hotkeys if the view disappears mid-recording.
+    private nonisolated(unsafe) weak var hotkeyManager: GlobalHotkeyManager?
+    private nonisolated(unsafe) var suspendedHotkeys = false
+
     private var monitor: Any?
 
     func startRecording() {
         guard monitor == nil else { return }
+        hotkeyManager?.suspend()
+        suspendedHotkeys = true
         isRecording = true
 
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -48,12 +62,20 @@ final class HotkeyRecorderModel: ObservableObject {
             NSEvent.removeMonitor(monitor)
         }
         monitor = nil
+
         isRecording = false
+        if suspendedHotkeys {
+            suspendedHotkeys = false
+            hotkeyManager?.resume()
+        }
     }
 
     deinit {
         if let monitor {
             NSEvent.removeMonitor(monitor)
+        }
+        if suspendedHotkeys {
+            hotkeyManager?.resume()
         }
     }
 
@@ -94,6 +116,8 @@ final class HotkeyRecorderModel: ObservableObject {
 struct HotkeyRecorderView: View {
 
     @Binding var hotkey: Hotkey
+    /// Manager whose global Carbon hotkeys are paused while recording.
+    var hotkeyManager: GlobalHotkeyManager?
     @StateObject private var model = HotkeyRecorderModel()
 
     var body: some View {
@@ -117,6 +141,9 @@ struct HotkeyRecorderView: View {
             }
             .buttonStyle(.bordered)
             .tint(model.isRecording ? Color.orange : Color.accentColor)
+        }
+        .onAppear {
+            model.hotkeys = hotkeyManager
         }
         .onChange(of: model.capturedHotkey) { _, newValue in
             guard let newValue else { return }

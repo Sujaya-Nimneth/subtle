@@ -13,6 +13,9 @@ final class GlobalHotkeyManager {
 
     private var eventHandler: EventHandlerRef?
     private var registrations: [(action: HotkeyAction, ref: EventHotKeyRef)] = []
+    private var activeBindings: [String: Hotkey] = [:]
+    private var hasRegisteredBindings = false
+    private var isSuspended = false
 
     private static let signature: OSType = 0x53554254 // 'SUBT'
 
@@ -24,11 +27,47 @@ final class GlobalHotkeyManager {
     }
 
     func register(bindings: [String: Hotkey]) {
+        activeBindings = bindings
+        hasRegisteredBindings = true
         installEventHandlerIfNeeded()
         unregisterAll()
 
+        // While the shortcut recorder is capturing keys, remember the new
+        // bindings but leave them unregistered so they cannot swallow the
+        // keystroke being recorded.
+        guard !isSuspended else { return }
+        registerActiveBindings()
+    }
+
+    /// Temporarily unregisters every global hotkey so the Carbon event handler
+    /// cannot intercept keys while a shortcut is being recorded.
+    func suspend() {
+        guard !isSuspended else { return }
+        isSuspended = true
+        unregisterAll()
+    }
+
+    /// Re-registers the most recent bindings after recording finishes or is
+    /// cancelled.
+    func resume() {
+        guard isSuspended else { return }
+        isSuspended = false
+        guard hasRegisteredBindings else { return }
+        installEventHandlerIfNeeded()
+        unregisterAll()
+        registerActiveBindings()
+    }
+
+    func unregisterAll() {
+        for registration in registrations {
+            UnregisterEventHotKey(registration.ref)
+        }
+        registrations.removeAll()
+    }
+
+    private func registerActiveBindings() {
         for (index, action) in HotkeyAction.allCases.enumerated() {
-            let hotkey = bindings[action.rawValue] ?? action.defaultHotkey
+            let hotkey = activeBindings[action.rawValue] ?? action.defaultHotkey
             var reference: EventHotKeyRef?
             let hotkeyID = EventHotKeyID(signature: Self.signature, id: UInt32(index))
 
@@ -47,13 +86,6 @@ final class GlobalHotkeyManager {
                 onRegistrationError?(action, status)
             }
         }
-    }
-
-    func unregisterAll() {
-        for registration in registrations {
-            UnregisterEventHotKey(registration.ref)
-        }
-        registrations.removeAll()
     }
 
     // MARK: - Carbon plumbing
