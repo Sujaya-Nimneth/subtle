@@ -277,7 +277,8 @@ private struct HotkeySettingsView: View {
                             hotkey: Binding(
                                 get: { store.settings.hotkey(for: action) },
                                 set: { store.settings.setHotkey($0, for: action) }
-                            )
+                            ),
+                            hotkeyManager: appState.hotkeys
                         )
                     }
                 }
