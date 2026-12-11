@@ -115,6 +115,7 @@ final class AudioCaptureManager: ObservableObject {
         }
 
         deviceObserver.start()
+        lastError = nil
         do {
             try startEngine()
         } catch {
@@ -123,7 +124,6 @@ final class AudioCaptureManager: ObservableObject {
         }
 
         isRunning = true
-        lastError = nil
         lastSpeechDate = Date()
         isMicSilent = false
         vad.reset()
@@ -168,8 +168,21 @@ final class AudioCaptureManager: ObservableObject {
         guard let inputDevice = AudioDeviceObserver.defaultInputDevice() else {
             throw AudioCaptureError.noInputDevice
         }
-        inputDeviceName = inputDevice.name
-        applyPreferredDevice()
+
+        switch applyPreferredDevice() {
+        case .notRequested, .applied:
+            refreshInputDeviceName()
+        case .failed(let reason):
+            // Keep the displayed device honest: capture falls back to the
+            // system default when the preferred device cannot be selected.
+            inputDeviceName = inputDevice.name
+            lastError = "Could not use the selected microphone. Using the system default."
+            NSLog(
+                "Subtle: failed to select preferred input device %@: %@",
+                preferredInputDeviceUID ?? "<none>",
+                reason
+            )
+        }
 
         let inputNode = engine.inputNode
         var format = inputNode.outputFormat(forBus: 0)
@@ -199,14 +212,30 @@ final class AudioCaptureManager: ObservableObject {
         }
     }
 
-    private func applyPreferredDevice() {
-        guard let uid = preferredInputDeviceUID,
-              let deviceID = AudioDeviceObserver.deviceID(forUID: uid),
-              let audioUnit = engine.inputNode.audioUnit
-        else { return }
+    private enum PreferredDeviceResult {
+        case notRequested
+        case applied
+        case failed(String)
+    }
+
+    /// Points the input audio unit at the user's preferred device.
+    ///
+    /// Returns a failure description instead of silently ignoring a non-zero
+    /// `OSStatus`, so the caller can fall back to the system default and leave
+    /// a diagnostic trail.
+    private func applyPreferredDevice() -> PreferredDeviceResult {
+        guard let uid = preferredInputDeviceUID else {
+            return .notRequested
+        }
+        guard let deviceID = AudioDeviceObserver.deviceID(forUID: uid) else {
+            return .failed("the device is not available")
+        }
+        guard let audioUnit = engine.inputNode.audioUnit else {
+            return .failed("the input audio unit is not available")
+        }
 
         var mutableDeviceID = deviceID
-        AudioUnitSetProperty(
+        let status = AudioUnitSetProperty(
             audioUnit,
             kAudioOutputUnitProperty_CurrentDevice,
             kAudioUnitScope_Global,
@@ -214,6 +243,11 @@ final class AudioCaptureManager: ObservableObject {
             &mutableDeviceID,
             UInt32(MemoryLayout<AudioDeviceID>.size)
         )
+
+        guard status == noErr else {
+            return .failed("AudioUnitSetProperty returned OSStatus \(status)")
+        }
+        return .applied
     }
 
     private func removeTap() {
@@ -251,9 +285,9 @@ final class AudioCaptureManager: ObservableObject {
             self.engine.stop()
             self.engine.reset()
 
+            self.lastError = nil
             do {
                 try self.startEngine()
-                self.lastError = nil
             } catch {
                 self.lastError = error.localizedDescription
                 self.isRestarting = false
