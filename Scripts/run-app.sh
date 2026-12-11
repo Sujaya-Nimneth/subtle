@@ -8,5 +8,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-"$ROOT/Scripts/build-app.sh" "${1:-debug}" "${2:-}"
+
+CONFIG="debug"
+if [[ "${1:-}" == "debug" || "${1:-}" == "release" ]]; then
+    CONFIG="$1"
+    shift
+fi
+
+"$ROOT/Scripts/build-app.sh" "$CONFIG" "$@"
 open "$ROOT/build/Subtle.app"
