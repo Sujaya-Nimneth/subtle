@@ -47,6 +47,13 @@ final class AppState: ObservableObject {
     private var alignmentEngine: ScriptAlignmentEngine?
     private let activity = PresentationActivity()
     private var timedAdvanceTask: Task<Void, Never>?
+    /// The in-flight mode startup. Cancelled whenever presentation stops,
+    /// restarts, finishes, fails, or the app shuts down so a slow permission
+    /// prompt cannot resurrect audio after the user paused.
+    private var startTask: Task<Void, Never>?
+    /// Distinguishes a cancelled startup from a newer one so a late-returning
+    /// old task never tears down audio that its replacement just started.
+    private var startGeneration = 0
     private var autoAdvance = AutoAdvanceAccumulator()
     private var lastTickTime: TimeInterval = 0
     private var cancellables: Set<AnyCancellable> = []
@@ -121,6 +128,7 @@ final class AppState: ObservableObject {
     }
 
     func shutdown() {
+        cancelStartTask()
         pausePresentation()
         stopTimedAdvance()
         hotkeys.unregisterAll()
@@ -284,12 +292,12 @@ final class AppState: ObservableObject {
         activity.begin()
         autoAdvance.reset()
         lastTickTime = ProcessInfo.processInfo.systemUptime
-        alignmentEngine?.beginNewRecognitionSession()
 
-        Task { await startActiveAudio() }
+        beginStartActiveAudio()
     }
 
     func pausePresentation() {
+        cancelStartTask()
         guard isPresenting else { return }
 
         isPresenting = false
@@ -386,18 +394,47 @@ final class AppState: ObservableObject {
 
     // MARK: - Mode pipeline
 
-    private func startActiveAudio() async {
+    /// Starts the active mode on a cancellable task.
+    private func beginStartActiveAudio() {
+        cancelStartTask()
+        startGeneration += 1
+        let generation = startGeneration
+        startTask = Task { [weak self] in
+            await self?.startActiveAudio(generation: generation)
+        }
+    }
+
+    private func cancelStartTask() {
+        startTask?.cancel()
+        startTask = nil
+    }
+
+    private func startActiveAudio(generation: Int) async {
         stopTimedAdvance()
+        guard !Task.isCancelled,
+              generation == startGeneration,
+              isPresenting
+        else { return }
         let mode = settings.mode
 
         switch mode {
         case .voiceSync:
+            // One recognition-session reset per voice-sync startup, including
+            // restarts. startPresentation() no longer calls this separately.
             alignmentEngine?.beginNewRecognitionSession()
             await speechEngine.start()
-            guard isPresenting else {
-                speechEngine.stop()
+
+            guard !Task.isCancelled,
+                  generation == startGeneration,
+                  isPresenting
+            else {
+                // Only undo our own late start; a newer startup owns the engine.
+                if generation == startGeneration {
+                    speechEngine.stop()
+                }
                 return
             }
+
             if speechEngine.status.isListening {
                 statusMessage = "Listening"
             } else {
@@ -408,28 +445,48 @@ final class AppState: ObservableObject {
             speechEngine.stop()
             do {
                 try await speechEngine.capture.start()
-                guard isPresenting else {
-                    speechEngine.capture.stop()
+
+                guard !Task.isCancelled,
+                      generation == startGeneration,
+                      isPresenting
+                else {
+                    if generation == startGeneration {
+                        speechEngine.capture.stop()
+                    }
                     return
                 }
+
                 statusMessage = "Listening"
                 startTimedAdvance(useVAD: true)
             } catch {
+                guard !Task.isCancelled,
+                      generation == startGeneration,
+                      isPresenting
+                else { return }
                 failPresentation(error.localizedDescription)
             }
 
         case .fixedWPM:
             speechEngine.stop()
+            guard !Task.isCancelled,
+                  generation == startGeneration,
+                  isPresenting
+            else { return }
             statusMessage = "Scrolling"
             startTimedAdvance(useVAD: false)
 
         case .manual:
             speechEngine.stop()
+            guard !Task.isCancelled,
+                  generation == startGeneration,
+                  isPresenting
+            else { return }
             statusMessage = "Manual"
         }
     }
 
     private func restartActiveMode() {
+        cancelStartTask()
         guard isPresenting else { return }
 
         stopTimedAdvance()
@@ -438,7 +495,7 @@ final class AppState: ObservableObject {
         autoAdvance.reset()
         lastTickTime = ProcessInfo.processInfo.systemUptime
 
-        Task { await startActiveAudio() }
+        beginStartActiveAudio()
     }
 
     private func startTimedAdvance(useVAD: Bool) {
@@ -482,6 +539,7 @@ final class AppState: ObservableObject {
     }
 
     private func finishPresentation() {
+        cancelStartTask()
         guard isPresenting else { return }
 
         isPresenting = false
@@ -494,6 +552,7 @@ final class AppState: ObservableObject {
     }
 
     private func failPresentation(_ message: String) {
+        cancelStartTask()
         lastErrorMessage = message
         isPresenting = false
         stopTimedAdvance()
@@ -706,9 +765,12 @@ final class AppState: ObservableObject {
     }
 
     func showAbout() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+            ?? SubtleCore.version
+
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Subtle",
-            .applicationVersion: SubtleCore.version,
+            .applicationVersion: version,
             .credits: NSAttributedString(
                 string: "A 100% offline teleprompter for the MacBook notch."
             )
