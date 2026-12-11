@@ -121,6 +121,8 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Audio/vadSmoothing", run: AudioScenarios.vadSmoothsLevelAndResets),
         VerificationScenario(name: "Audio/transcriptMerge", run: AudioScenarios.transcriptMergeRemovesOverlap),
         VerificationScenario(name: "Audio/transcriptSessions", run: AudioScenarios.transcriptAssemblerTracksSessions),
+        VerificationScenario(name: "Audio/transcriptTailHandoff", run: AudioScenarios.transcriptAssemblerHandsOffOverlapTail),
+        VerificationScenario(name: "Audio/transcriptTailReset", run: AudioScenarios.transcriptAssemblerClearsPendingTail),
         VerificationScenario(name: "Audio/rolloverAge", run: AudioScenarios.rolloverPlannerUsesAgeAndPauses),
         VerificationScenario(name: "Audio/rolloverPolicy", run: AudioScenarios.rolloverPolicyIsConfigurable),
         VerificationScenario(name: "Audio/rolloverDefaults", run: AudioScenarios.rolloverDefaultsStayInSafeWindow),

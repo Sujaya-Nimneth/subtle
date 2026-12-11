@@ -197,6 +197,7 @@ final class OfflineSpeechEngine: ObservableObject {
         handoffTask?.cancel()
         restartTask?.cancel()
         sessionBox.clear()
+        assembler.clearPendingTail()
 
         for session in [previousSession, currentSession].compactMap({ $0 }) {
             session.request.endAudio()
@@ -299,11 +300,21 @@ final class OfflineSpeechEngine: ObservableObject {
         error: Error?,
         generation: Int
     ) {
-        guard isRunning,
-              let current = currentSession,
-              generation == current.generation
-        else { return }
+        guard isRunning else { return }
 
+        if let current = currentSession, generation == current.generation {
+            handleCurrentSession(result: result, error: error)
+        } else if isRollingOver,
+                  let previous = previousSession,
+                  generation == previous.generation {
+            handleRetiringSession(result: result, error: error)
+        }
+    }
+
+    private func handleCurrentSession(
+        result: SFSpeechRecognitionResult?,
+        error: Error?
+    ) {
         if let result {
             assembler.updateCurrent(result.bestTranscription.formattedString)
             publishTranscript()
@@ -324,6 +335,37 @@ final class OfflineSpeechEngine: ObservableObject {
         }
     }
 
+    /// Handles results from the session that is being retired.
+    ///
+    /// Both the old and new requests receive audio for the 400 ms overlap. The
+    /// old task can still emit trailing or final words that the new task never
+    /// heard, so they are staged in the assembler's pending tail and folded in
+    /// before the old task is cancelled. `TranscriptAssembler.merge` removes
+    /// any boundary words the new task re-recognized.
+    private func handleRetiringSession(
+        result: SFSpeechRecognitionResult?,
+        error: Error?
+    ) {
+        if let result {
+            assembler.updatePendingTail(result.bestTranscription.formattedString)
+            publishTranscript()
+
+            if result.isFinal {
+                assembler.commitPendingTail()
+                publishTranscript()
+            }
+        }
+
+        if let error {
+            // The replacement session is already listening. An error from the
+            // retiring task must not restart the pipeline.
+            NSLog(
+                "Subtle: retiring recognition session ended with error: %@",
+                error.localizedDescription
+            )
+        }
+    }
+
     private func publishTranscript() {
         let fullTranscript = assembler.fullTranscript
         transcript = fullTranscript
@@ -339,6 +381,9 @@ final class OfflineSpeechEngine: ObservableObject {
         isRollingOver = true
         status = .rollingOver
 
+        // Fold in any tail from an earlier retiring session before it is
+        // replaced, then commit the current session's transcript.
+        assembler.commitPendingTail()
         assembler.commitCurrent()
         publishTranscript()
 
@@ -361,6 +406,13 @@ final class OfflineSpeechEngine: ObservableObject {
             else { return }
 
             self.sessionBox.setRequests([newSession.request])
+
+            // The retiring task may have produced trailing words during the
+            // overlap. Commit them before cancelling the task so nothing is
+            // lost at the session boundary.
+            self.assembler.commitPendingTail()
+            self.publishTranscript()
+
             for session in sessionsToEnd {
                 session.request.endAudio()
                 session.task.cancel()

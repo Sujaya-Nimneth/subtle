@@ -19,7 +19,7 @@ locally through `SubtleVerification`.
 ## Quick start
 
 ```bash
-# Full local verification (95 behavioral checks; XCTest when Xcode is installed)
+# Full local verification (97 behavioral checks; XCTest when Xcode is installed)
 Scripts/test.sh
 
 # Build a signed release app bundle into build/Subtle.app
@@ -51,8 +51,8 @@ SANDBOX=0 Scripts/build-app.sh debug
 | Command | What it runs | Requirements |
 | --- | --- | --- |
 | `Scripts/test.sh` | Verification runner + XCTest if Xcode is selected | CLT or Xcode |
-| `swift run SubtleVerification` | 95 framework-free behavioral checks | CLT or Xcode |
-| `swift test` | XCTest suite (95 test methods) | Xcode 16+ |
+| `swift run SubtleVerification` | 97 framework-free behavioral checks | CLT or Xcode |
+| `swift test` | XCTest suite (97 test methods) | Xcode 16+ |
 
 `SubtleCoreTestSupport` contains the scenario bodies once. The XCTest bridges in
 `Tests/SubtleCoreTests` and the `SubtleVerification` executable both call into it,
@@ -309,7 +309,7 @@ Ensure the project and package are in the same checkout.
 
 ## Release checklist
 
-- [ ] `Scripts/test.sh` passes (95/95)
+- [ ] `Scripts/test.sh` passes (97/97)
 - [ ] `swift test` passes under Xcode
 - [ ] `Scripts/build-app.sh release` succeeds
 - [ ] Entitlements show sandbox + audio input and network client `false`
