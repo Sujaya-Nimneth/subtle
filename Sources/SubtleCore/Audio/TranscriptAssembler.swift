@@ -5,14 +5,28 @@ import Foundation
 /// Apple's recognizer reports cumulative text per task. When a task is rolled
 /// over, the next task often re-recognizes the last few words. `merge` removes
 /// that boundary overlap so the alignment engine sees each word once.
+///
+/// During a rollover the retiring task keeps receiving audio for a short
+/// overlap window and may emit final words after the new task has already
+/// started. Those trailing words live in `pendingTail` until the handoff
+/// finishes, so `fullTranscript` includes them without letting them clobber
+/// the new session's current segment. `commitPendingTail()` folds them into
+/// the committed segments when the old task is retired.
 public struct TranscriptAssembler: Equatable, Sendable {
 
     public private(set) var committedSegments: [String]
     public private(set) var currentSegment: String
+    /// Trailing text from a retiring recognition session during rollover.
+    public private(set) var pendingTail: String
 
-    public init(committedSegments: [String] = [], currentSegment: String = "") {
+    public init(
+        committedSegments: [String] = [],
+        currentSegment: String = "",
+        pendingTail: String = ""
+    ) {
         self.committedSegments = committedSegments
         self.currentSegment = currentSegment
+        self.pendingTail = pendingTail
     }
 
     public var committedText: String {
@@ -24,12 +38,13 @@ public struct TranscriptAssembler: Equatable, Sendable {
     }
 
     public var fullTranscript: String {
-        Self.merge(committedText, currentSegment)
+        Self.merge(Self.merge(committedText, pendingTail), currentSegment)
     }
 
     public var isEmpty: Bool {
         committedSegments.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             && currentSegment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && pendingTail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public mutating func updateCurrent(_ text: String) {
@@ -49,9 +64,30 @@ public struct TranscriptAssembler: Equatable, Sendable {
         commitCurrent()
     }
 
+    /// Updates the trailing transcript reported by a retiring session during
+    /// the rollover overlap. Later calls replace earlier cumulative text.
+    public mutating func updatePendingTail(_ text: String) {
+        pendingTail = text
+    }
+
+    /// Folds the retiring session's trailing text into the committed segments.
+    /// Overlap with the new session's current segment is removed by `merge`.
+    public mutating func commitPendingTail() {
+        let trimmed = pendingTail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            committedSegments.append(trimmed)
+        }
+        pendingTail = ""
+    }
+
+    public mutating func clearPendingTail() {
+        pendingTail = ""
+    }
+
     public mutating func reset() {
         committedSegments = []
         currentSegment = ""
+        pendingTail = ""
     }
 
     /// Joins two transcript fragments, removing the longest word overlap.

@@ -24,6 +24,14 @@ final class AudioXCTests: XCTestCase {
         try AudioScenarios.transcriptAssemblerTracksSessions()
     }
 
+    func testTranscriptAssemblerHandsOffOverlapTail() throws {
+        try AudioScenarios.transcriptAssemblerHandsOffOverlapTail()
+    }
+
+    func testTranscriptAssemblerClearsPendingTail() throws {
+        try AudioScenarios.transcriptAssemblerClearsPendingTail()
+    }
+
     func testRolloverPlannerUsesAgeAndPauses() throws {
         try AudioScenarios.rolloverPlannerUsesAgeAndPauses()
     }
