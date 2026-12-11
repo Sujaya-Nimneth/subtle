@@ -115,16 +115,20 @@ struct ScriptTextView: NSViewRepresentable {
         private var lastSource: String?
         private var lastSettings = RenderSettings()
         private var hasPositioned = false
+        private var lastCursorIndex: Int?
+        private var needsFullCursorRestyle = true
+
+        /// Backward jumps larger than this rebuild the full style instead of
+        /// restoring a range; resets and nudges stay incremental.
+        private let fullRestyleBackwardThreshold = 12
 
         func attach(scrollView: NSScrollView, textView: NSTextView) {
             self.scrollView = scrollView
             self.textView = textView
-            startTimer()
         }
 
         func stop() {
-            timer?.invalidate()
-            timer = nil
+            stopTimer()
         }
 
         deinit {
@@ -176,6 +180,8 @@ struct ScriptTextView: NSViewRepresentable {
                 lastSource = script.source
                 build(script: script, settings: settings, textView: textView)
                 hasPositioned = false
+                lastCursorIndex = nil
+                needsFullCursorRestyle = true
             }
 
             applyCursorStyle(
@@ -238,7 +244,17 @@ struct ScriptTextView: NSViewRepresentable {
             settings: RenderSettings,
             textView: NSTextView
         ) {
-            guard let storage = textView.textStorage, storage.length > 0 else { return }
+            guard let storage = textView.textStorage, storage.length > 0 else {
+                lastCursorIndex = nil
+                return
+            }
+
+            let cursor = max(0, cursorIndex)
+            if !needsFullCursorRestyle,
+               let lastCursorIndex,
+               lastCursorIndex == cursor {
+                return
+            }
 
             let baseColor = NSColor(hex: settings.colorHex) ?? .white
             let dimColor = baseColor.withAlphaComponent(0.32)
@@ -246,19 +262,89 @@ struct ScriptTextView: NSViewRepresentable {
             let currentBackground = NSColor.white.withAlphaComponent(0.14)
             let cueColor = NSColor.white.withAlphaComponent(0.42)
 
-            let fullRange = NSRange(location: 0, length: storage.length)
+            let needsFullRestyle = needsFullCursorRestyle
+                || lastCursorIndex == nil
+                || cursor >= script.tokens.count
+                || isLargeBackwardJump(
+                    from: lastCursorIndex,
+                    to: cursor,
+                    tokenCount: script.tokens.count
+                )
+                || !canRestyleIncrementally(
+                    script: script,
+                    from: lastCursorIndex,
+                    to: cursor
+                )
 
             storage.beginEditing()
+
+            if needsFullRestyle {
+                applyFullCursorStyle(
+                    script: script,
+                    cursorIndex: cursor,
+                    storage: storage,
+                    baseColor: baseColor,
+                    dimColor: dimColor,
+                    currentColor: currentColor,
+                    currentBackground: currentBackground,
+                    cueColor: cueColor
+                )
+            } else if let previous = lastCursorIndex, previous < cursor {
+                applyForwardCursorStyle(
+                    script: script,
+                    from: previous,
+                    to: cursor,
+                    storage: storage,
+                    dimColor: dimColor,
+                    currentColor: currentColor,
+                    currentBackground: currentBackground
+                )
+            } else if let previous = lastCursorIndex {
+                applyBackwardCursorStyle(
+                    script: script,
+                    from: previous,
+                    to: cursor,
+                    storage: storage,
+                    baseColor: baseColor,
+                    currentColor: currentColor,
+                    currentBackground: currentBackground,
+                    cueColor: cueColor
+                )
+            }
+
+            storage.endEditing()
+
+            lastCursorIndex = cursor
+            needsFullCursorRestyle = false
+        }
+
+        /// Full restyle used when the script or render settings change, when
+        /// the cursor reaches the end, or after a large backward jump.
+        private func applyFullCursorStyle(
+            script: TokenizedScript,
+            cursorIndex: Int,
+            storage: NSTextStorage,
+            baseColor: NSColor,
+            dimColor: NSColor,
+            currentColor: NSColor,
+            currentBackground: NSColor,
+            cueColor: NSColor
+        ) {
+            let fullRange = NSRange(location: 0, length: storage.length)
+
             storage.addAttribute(.foregroundColor, value: baseColor, range: fullRange)
             storage.addAttribute(.backgroundColor, value: NSColor.clear, range: fullRange)
 
             for cue in script.cues where cue.range.length > 0 {
-                storage.addAttribute(.foregroundColor, value: cueColor, range: cue.range)
+                let range = NSIntersectionRange(cue.range, fullRange)
+                if range.length > 0 {
+                    storage.addAttribute(.foregroundColor, value: cueColor, range: range)
+                }
             }
 
             if cursorIndex >= script.tokens.count {
                 storage.addAttribute(.foregroundColor, value: dimColor, range: fullRange)
-            } else if let token = script.token(at: max(0, cursorIndex)) {
+            } else if let token = script.token(at: cursorIndex) {
                 let readLength = min(token.sourceRange.location, storage.length)
                 if readLength > 0 {
                     storage.addAttribute(
@@ -272,8 +358,126 @@ struct ScriptTextView: NSViewRepresentable {
                     storage.addAttribute(.backgroundColor, value: currentBackground, range: token.sourceRange)
                 }
             }
+        }
 
-            storage.endEditing()
+        /// Dims only the text between the previous active token and the new
+        /// one, then styles the new active token. Cue text in that range is
+        /// now behind the cursor, so the full-restyle dim color is correct.
+        private func applyForwardCursorStyle(
+            script: TokenizedScript,
+            from previous: Int,
+            to current: Int,
+            storage: NSTextStorage,
+            dimColor: NSColor,
+            currentColor: NSColor,
+            currentBackground: NSColor
+        ) {
+            guard let previousToken = script.token(at: previous),
+                  let currentToken = script.token(at: current)
+            else { return }
+
+            let readStart = previousToken.sourceRange.location
+            let readEnd = currentToken.sourceRange.location
+            if readEnd > readStart {
+                let range = NSIntersectionRange(
+                    NSRange(location: readStart, length: readEnd - readStart),
+                    NSRange(location: 0, length: storage.length)
+                )
+                if range.length > 0 {
+                    storage.addAttribute(.foregroundColor, value: dimColor, range: range)
+                    storage.addAttribute(.backgroundColor, value: NSColor.clear, range: range)
+                }
+            }
+
+            styleActiveToken(
+                currentToken,
+                storage: storage,
+                currentColor: currentColor,
+                currentBackground: currentBackground
+            )
+        }
+
+        /// Restores the base color for the text between the new cursor and the
+        /// previous one, then styles the new active token. Cues in that range
+        /// are now ahead of the cursor again, so their color is restored.
+        private func applyBackwardCursorStyle(
+            script: TokenizedScript,
+            from previous: Int,
+            to current: Int,
+            storage: NSTextStorage,
+            baseColor: NSColor,
+            currentColor: NSColor,
+            currentBackground: NSColor,
+            cueColor: NSColor
+        ) {
+            guard let previousToken = script.token(at: previous),
+                  let currentToken = script.token(at: current)
+            else { return }
+
+            let unreadStart = currentToken.sourceRange.location
+            let unreadEnd = NSMaxRange(previousToken.sourceRange)
+            if unreadEnd > unreadStart {
+                let range = NSIntersectionRange(
+                    NSRange(location: unreadStart, length: unreadEnd - unreadStart),
+                    NSRange(location: 0, length: storage.length)
+                )
+                if range.length > 0 {
+                    storage.addAttribute(.foregroundColor, value: baseColor, range: range)
+                    storage.addAttribute(.backgroundColor, value: NSColor.clear, range: range)
+
+                    for cue in script.cues where cue.range.length > 0 {
+                        let intersection = NSIntersectionRange(cue.range, range)
+                        if intersection.length > 0 {
+                            storage.addAttribute(.foregroundColor, value: cueColor, range: intersection)
+                        }
+                    }
+                }
+            }
+
+            styleActiveToken(
+                currentToken,
+                storage: storage,
+                currentColor: currentColor,
+                currentBackground: currentBackground
+            )
+        }
+
+        private func styleActiveToken(
+            _ token: ScriptToken,
+            storage: NSTextStorage,
+            currentColor: NSColor,
+            currentBackground: NSColor
+        ) {
+            guard NSMaxRange(token.sourceRange) <= storage.length else { return }
+            storage.addAttribute(.foregroundColor, value: currentColor, range: token.sourceRange)
+            storage.addAttribute(.backgroundColor, value: currentBackground, range: token.sourceRange)
+        }
+
+        private func isLargeBackwardJump(
+            from previous: Int?,
+            to current: Int,
+            tokenCount: Int
+        ) -> Bool {
+            guard let previous, current < previous else { return false }
+            if previous >= tokenCount || current >= tokenCount { return true }
+            return previous - current > fullRestyleBackwardThreshold
+        }
+
+        private func canRestyleIncrementally(
+            script: TokenizedScript,
+            from previous: Int?,
+            to current: Int
+        ) -> Bool {
+            guard let previous,
+                  previous != current,
+                  let previousToken = script.token(at: previous),
+                  let currentToken = script.token(at: current)
+            else { return false }
+
+            if current > previous {
+                return currentToken.sourceRange.location >= previousToken.sourceRange.location
+            }
+            return currentToken.sourceRange.location <= previousToken.sourceRange.location
         }
 
         private func updateSizing(settings: RenderSettings, textView: NSTextView) {
@@ -312,12 +516,18 @@ struct ScriptTextView: NSViewRepresentable {
             guard !script.tokens.isEmpty,
                   let layoutManager = textView.layoutManager,
                   let container = textView.textContainer
-            else { return }
+            else {
+                stopTimer()
+                return
+            }
 
             let index = cursorIndex >= script.tokens.count
                 ? script.tokens.count - 1
                 : max(0, cursorIndex)
-            guard let token = script.token(at: index) else { return }
+            guard let token = script.token(at: index) else {
+                stopTimer()
+                return
+            }
 
             layoutManager.ensureLayout(for: container)
             let glyphRange = layoutManager.glyphRange(
@@ -339,13 +549,24 @@ struct ScriptTextView: NSViewRepresentable {
                 smoothScroll.snap(to: target)
                 scrollView.contentView.scroll(to: NSPoint(x: 0, y: target))
                 scrollView.reflectScrolledClipView(scrollView.contentView)
+                stopTimer()
+            } else if difference >= 0.25 {
+                // Only wake the 60 Hz driver while the scroll is actually
+                // converging. A settled overlay has no timer running.
+                startTimer()
+            } else {
+                // Close enough: settle exactly on the target and sleep.
+                smoothScroll.snap(to: target)
+                scrollView.contentView.scroll(to: NSPoint(x: 0, y: target))
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+                stopTimer()
             }
         }
 
         // MARK: Scroll driver
 
         private func startTimer() {
-            timer?.invalidate()
+            guard timer == nil else { return }
             lastTickTime = ProcessInfo.processInfo.systemUptime
 
             let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
@@ -355,8 +576,16 @@ struct ScriptTextView: NSViewRepresentable {
             self.timer = timer
         }
 
+        private func stopTimer() {
+            timer?.invalidate()
+            timer = nil
+        }
+
         private func tick() {
-            guard let scrollView, let textView else { return }
+            guard let scrollView, let textView else {
+                stopTimer()
+                return
+            }
 
             let now = ProcessInfo.processInfo.systemUptime
             let delta = min(max(now - lastTickTime, 0), 0.1)
@@ -364,10 +593,18 @@ struct ScriptTextView: NSViewRepresentable {
             guard delta > 0 else { return }
 
             let maxOffset = max(0, textView.frame.height - max(lastSettings.height, 1))
+            let target = min(max(smoothScroll.targetOffset, 0), maxOffset)
             let offset = min(max(smoothScroll.update(deltaTime: delta), 0), maxOffset)
 
             scrollView.contentView.scroll(to: NSPoint(x: 0, y: offset))
             scrollView.reflectScrolledClipView(scrollView.contentView)
+
+            if abs(offset - target) < 0.25 {
+                smoothScroll.snap(to: target)
+                scrollView.contentView.scroll(to: NSPoint(x: 0, y: target))
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+                stopTimer()
+            }
         }
 
         // MARK: Fonts
