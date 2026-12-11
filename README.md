@@ -35,7 +35,7 @@ outgoing network connections is explicitly disabled.
 - Swift 6.0+ toolchain (Xcode 16+ or the Swift 6 Command Line Tools)
 - Xcode 16+ (optional for building with the script; required for XCTest and the
   included `.xcodeproj`). The Command Line Tools alone are enough to build the
-  package and run the 95-check verification suite.
+  package and run the 97-check verification suite.
 
 ## Build & Run (SwiftPM)
 
@@ -66,7 +66,7 @@ Subtle uses two runners over one shared set of behavioral scenarios:
 | Command | Framework | When it runs |
 | --- | --- | --- |
 | `Scripts/test.sh` | none (framework-free) | always — the default local gate |
-| `swift run SubtleVerification` | none | when you want the 95 checks alone |
+| `swift run SubtleVerification` | none | when you want the 97 checks alone |
 | `swift test` | XCTest | Xcode 16+ (and the manual CI workflow) |
 
 The Command Line Tools ship XCTest only as a runtime, not as a Swift module, so the

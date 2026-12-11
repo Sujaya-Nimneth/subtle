@@ -97,6 +97,74 @@ public enum AudioScenarios {
         try expectEqual(assembler.fullTranscript, "")
     }
 
+    /// Reproduces the rollover handoff: the retiring task keeps reporting
+    /// during the overlap while the replacement task is already streaming.
+    /// Trailing words must survive without duplicating the boundary.
+    public static func transcriptAssemblerHandsOffOverlapTail() throws {
+        var assembler = TranscriptAssembler()
+
+        // The old session had committed everything it reported at rollover.
+        assembler.updateCurrent("one two three")
+        assembler.commitCurrent()
+
+        // During the overlap the old task reports its final cumulative text
+        // and the new task begins with a boundary re-recognition.
+        assembler.updatePendingTail("one two three four")
+        assembler.updateCurrent("three four five")
+        try expectEqual(
+            assembler.fullTranscript,
+            "one two three four five",
+            "pending tail fills the boundary without duplicating overlap"
+        )
+        try expectEqual(assembler.committedText, "one two three")
+
+        // A later cumulative update from the retiring task replaces the tail.
+        assembler.updatePendingTail("one two three four five")
+        try expectEqual(assembler.fullTranscript, "one two three four five")
+
+        // Committing the tail before the old task is cancelled keeps it.
+        assembler.commitPendingTail()
+        try expect(assembler.pendingTail.isEmpty)
+        try expectEqual(assembler.fullTranscript, "one two three four five")
+
+        assembler.updateCurrent("four five six")
+        try expectEqual(assembler.fullTranscript, "one two three four five six")
+
+        assembler.commitCurrent()
+        try expectEqual(assembler.committedText, "one two three four five six")
+        try expectEqual(assembler.fullTranscript, "one two three four five six")
+    }
+
+    public static func transcriptAssemblerClearsPendingTail() throws {
+        var assembler = TranscriptAssembler()
+
+        assembler.updatePendingTail("only a tail")
+        try expect(!assembler.isEmpty, "a pending tail counts as transcript content")
+        try expectEqual(assembler.fullTranscript, "only a tail")
+
+        assembler.updateCurrent("one two")
+        assembler.commitCurrent()
+        assembler.updatePendingTail("two three")
+        assembler.updateCurrent("three four")
+        try expectEqual(assembler.fullTranscript, "one two three four")
+
+        assembler.clearPendingTail()
+        try expectEqual(
+            assembler.fullTranscript,
+            "one two three four",
+            "the new session's current segment still covers the boundary"
+        )
+
+        assembler.updateCurrent("")
+        try expectEqual(assembler.fullTranscript, "one two")
+
+        assembler.updatePendingTail("two three")
+        assembler.reset()
+        try expect(assembler.isEmpty)
+        try expect(assembler.pendingTail.isEmpty)
+        try expectEqual(assembler.fullTranscript, "")
+    }
+
     // MARK: - Rollover planning
 
     public static func rolloverPlannerUsesAgeAndPauses() throws {
