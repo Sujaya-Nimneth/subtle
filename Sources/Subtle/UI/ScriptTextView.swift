@@ -2,6 +2,21 @@ import AppKit
 import SubtleCore
 import SwiftUI
 
+/// Turns wheel and trackpad gestures into cursor nudges instead of free
+/// scrolling, which the smooth-scroll driver would immediately undo.
+private final class TeleprompterScrollView: NSScrollView {
+
+    var onScrollWheel: ((CGFloat, Bool) -> Void)?
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let onScrollWheel else {
+            super.scrollWheel(with: event)
+            return
+        }
+        onScrollWheel(event.scrollingDeltaY, event.hasPreciseScrollingDeltas)
+    }
+}
+
 /// TextKit-based script renderer.
 ///
 /// A single `NSTextView` gives precise per-range highlighting and fast layout
@@ -19,13 +34,17 @@ struct ScriptTextView: NSViewRepresentable {
     let focalLineFraction: Double
     let availableWidth: CGFloat
     let availableHeight: CGFloat
+    /// Called with the token index when the speaker clicks a word.
+    let onTokenTap: ((Int) -> Void)?
+    /// Called with a signed word delta for wheel/trackpad nudging.
+    let onScrollNudge: ((Int) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = TeleprompterScrollView()
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = false
@@ -33,6 +52,9 @@ struct ScriptTextView: NSViewRepresentable {
         scrollView.horizontalScrollElasticity = .none
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
+        scrollView.onScrollWheel = { [weak coordinator = context.coordinator] delta, precise in
+            coordinator?.handleScrollWheel(delta, precise: precise)
+        }
 
         let textView = NSTextView(frame: .zero)
         textView.isEditable = false
@@ -67,6 +89,12 @@ struct ScriptTextView: NSViewRepresentable {
         textView.isContinuousSpellCheckingEnabled = false
         textView.isGrammarCheckingEnabled = false
 
+        let clickRecognizer = NSClickGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleClick(_:))
+        )
+        textView.addGestureRecognizer(clickRecognizer)
+
         scrollView.documentView = textView
         context.coordinator.attach(scrollView: scrollView, textView: textView)
         return scrollView
@@ -83,7 +111,9 @@ struct ScriptTextView: NSViewRepresentable {
             smoothness: smoothness,
             focalLineFraction: focalLineFraction,
             width: availableWidth,
-            height: availableHeight
+            height: availableHeight,
+            onTokenTap: onTokenTap,
+            onScrollNudge: onScrollNudge
         )
     }
 
@@ -117,6 +147,10 @@ struct ScriptTextView: NSViewRepresentable {
         private var hasPositioned = false
         private var lastCursorIndex: Int?
         private var needsFullCursorRestyle = true
+        private var currentScript: TokenizedScript?
+        private var onTokenTap: ((Int) -> Void)?
+        private var onScrollNudge: ((Int) -> Void)?
+        private var scrollAccumulator: CGFloat = 0
 
         /// Backward jumps larger than this rebuild the full style instead of
         /// restoring a range; resets and nudges stay incremental.
@@ -145,9 +179,15 @@ struct ScriptTextView: NSViewRepresentable {
             smoothness: Double,
             focalLineFraction: Double,
             width: CGFloat,
-            height: CGFloat
+            height: CGFloat,
+            onTokenTap: ((Int) -> Void)?,
+            onScrollNudge: ((Int) -> Void)?
         ) {
             guard let scrollView, let textView else { return }
+
+            self.currentScript = script
+            self.onTokenTap = onTokenTap
+            self.onScrollNudge = onScrollNudge
 
             let settings = RenderSettings(
                 fontSize: fontSize,
@@ -200,6 +240,54 @@ struct ScriptTextView: NSViewRepresentable {
                 snap: !hasPositioned
             )
             hasPositioned = true
+        }
+
+        // MARK: Interaction
+
+        /// Maps a click to the word under the pointer and reports its token.
+        @objc func handleClick(_ recognizer: NSClickGestureRecognizer) {
+            guard let textView,
+                  let script = currentScript,
+                  let onTokenTap,
+                  let layoutManager = textView.layoutManager,
+                  let container = textView.textContainer
+            else { return }
+
+            let pointInView = recognizer.location(in: textView)
+            let origin = textView.textContainerOrigin
+            let pointInContainer = NSPoint(
+                x: pointInView.x - origin.x,
+                y: pointInView.y - origin.y
+            )
+
+            guard layoutManager.usedRect(for: container).contains(pointInContainer) else {
+                return
+            }
+
+            let glyphIndex = layoutManager.glyphIndex(for: pointInContainer, in: container)
+            let characterIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+            let tokenIndex = script.tokens
+                .first(where: { NSMaxRange($0.sourceRange) > characterIndex })?
+                .index ?? script.tokens.last?.index
+
+            guard let tokenIndex else { return }
+            onTokenTap(tokenIndex)
+        }
+
+        func handleScrollWheel(_ deltaY: CGFloat, precise: Bool) {
+            guard let onScrollNudge else { return }
+
+            // Natural scrolling: negative deltas advance through the script.
+            // Classic wheel notches report one unit, so scale them to points.
+            let normalized = precise ? -deltaY : -deltaY * 12
+            scrollAccumulator += normalized
+
+            let threshold: CGFloat = 18
+            let steps = Int(scrollAccumulator / threshold)
+            guard steps != 0 else { return }
+
+            scrollAccumulator -= CGFloat(steps) * threshold
+            onScrollNudge(steps)
         }
 
         // MARK: Rendering
@@ -497,7 +585,16 @@ struct ScriptTextView: NSViewRepresentable {
 
             layoutManager.ensureLayout(for: container)
             let usedHeight = layoutManager.usedRect(for: container).height
-            let contentHeight = max(usedHeight + textView.textContainerInset.height * 2, settings.height)
+
+            // Reserve space below the last line so the final words can scroll
+            // all the way up to the reading focal line instead of stopping at
+            // the bottom edge of the panel.
+            let clampedFocal = min(max(settings.focalLine, 0.1), 0.9)
+            let bottomPadding = settings.height * (1 - clampedFocal)
+            let contentHeight = max(
+                usedHeight + textView.textContainerInset.height * 2 + bottomPadding,
+                settings.height
+            )
 
             if abs(textView.frame.width - width) > 0.5
                 || abs(textView.frame.height - contentHeight) > 0.5 {
