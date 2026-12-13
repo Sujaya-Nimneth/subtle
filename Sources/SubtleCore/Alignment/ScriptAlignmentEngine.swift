@@ -18,6 +18,10 @@ public struct AlignmentConfiguration: Equatable, Sendable {
     public var holdAfterMisses: Int
     /// Minimum length for a unique word to be considered high-salience.
     public var highSalienceMinLength: Int
+    /// How many already-processed words may be replayed when the recognizer
+    /// revises text near the tail. A revision deeper than this is treated as
+    /// a correction to speech that was already aligned.
+    public var revisionReplayWindow: Int
 
     public init(
         lookbehind: Int = 5,
@@ -26,7 +30,8 @@ public struct AlignmentConfiguration: Equatable, Sendable {
         maxSmallJump: Int = 3,
         requiredConfirmations: Int = 2,
         holdAfterMisses: Int = 6,
-        highSalienceMinLength: Int = 5
+        highSalienceMinLength: Int = 5,
+        revisionReplayWindow: Int = 6
     ) {
         self.lookbehind = lookbehind
         self.lookahead = lookahead
@@ -35,6 +40,7 @@ public struct AlignmentConfiguration: Equatable, Sendable {
         self.requiredConfirmations = requiredConfirmations
         self.holdAfterMisses = holdAfterMisses
         self.highSalienceMinLength = highSalienceMinLength
+        self.revisionReplayWindow = revisionReplayWindow
     }
 }
 
@@ -272,8 +278,21 @@ public final class ScriptAlignmentEngine {
             return currentUpdate(didAdvance: false, didJump: false, confidence: 0)
         }
 
-        let prefixLength = Self.commonPrefixLength(processedTranscriptWords, words)
-        let newWords = Array(words[prefixLength...])
+        let previousWords = processedTranscriptWords
+        let prefixLength = Self.commonPrefixLength(previousWords, words)
+
+        // The recognizer occasionally revises a word deep inside text it has
+        // already reported. Replaying from that point would feed dozens of
+        // already-read words back into the matcher, producing false misses
+        // and jumps. When the revision is far from the tail, treat it as a
+        // correction and process only the words appended since the last
+        // update.
+        let sharedCount = min(previousWords.count, words.count)
+        let isDeepRevision = prefixLength < sharedCount
+            && previousWords.count - prefixLength > configuration.revisionReplayWindow
+        let startIndex = isDeepRevision ? sharedCount : prefixLength
+
+        let newWords = Array(words[startIndex...])
         processedTranscriptWords = words
 
         guard !newWords.isEmpty else {

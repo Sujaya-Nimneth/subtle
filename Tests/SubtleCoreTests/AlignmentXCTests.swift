@@ -127,6 +127,10 @@ final class ScriptAlignmentXCTests: XCTestCase {
         try AlignmentScenarios.punctuationRevisionsDoNotReplay()
     }
 
+    func testDeepRevisionDoesNotReplayTranscript() throws {
+        try AlignmentScenarios.deepRevisionDoesNotReplayTranscript()
+    }
+
     // Manual control and edge cases
 
     func testSynchronizeTranscriptSkipsOldSpeech() throws {
