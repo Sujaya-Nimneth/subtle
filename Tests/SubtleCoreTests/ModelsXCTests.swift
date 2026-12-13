@@ -8,6 +8,10 @@ final class ModelsXCTests: XCTestCase {
         try ModelsScenarios.scriptStatistics()
     }
 
+    func testScriptStatisticsFormatting() throws {
+        try ModelsScenarios.scriptStatisticsFormatting()
+    }
+
     func testLibraryCRUD() throws {
         try ModelsScenarios.libraryCRUD()
     }

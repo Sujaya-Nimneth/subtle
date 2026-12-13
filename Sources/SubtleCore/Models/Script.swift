@@ -36,31 +36,27 @@ public struct Script: Identifiable, Codable, Equatable, Sendable {
         body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Word count, character count, and duration helpers measured from the
+    /// same tokenizer the teleprompter uses.
+    public var statistics: ScriptStatistics {
+        ScriptStatistics.measure(body)
+    }
+
     /// Spoken word count, excluding cues, comments, and headers.
     public var wordCount: Int {
-        ScriptTokenizer().tokenize(body).wordCount
+        statistics.wordCount
     }
 
     public var characterCount: Int {
-        body.count
+        statistics.characterCount
     }
 
     public func estimatedDuration(wordsPerMinute: Double) -> TimeInterval {
-        guard wordsPerMinute > 0 else { return 0 }
-        return Double(wordCount) / wordsPerMinute * 60
+        statistics.estimatedDuration(wordsPerMinute: wordsPerMinute)
     }
 
     /// "m:ss" or "h:mm:ss" for display next to the word count.
     public func estimatedDurationString(wordsPerMinute: Double) -> String {
-        let totalSeconds = Int(estimatedDuration(wordsPerMinute: wordsPerMinute).rounded())
-        if totalSeconds >= 3600 {
-            return String(
-                format: "%d:%02d:%02d",
-                totalSeconds / 3600,
-                (totalSeconds % 3600) / 60,
-                totalSeconds % 60
-            )
-        }
-        return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
+        statistics.estimatedDurationString(wordsPerMinute: wordsPerMinute)
     }
 }

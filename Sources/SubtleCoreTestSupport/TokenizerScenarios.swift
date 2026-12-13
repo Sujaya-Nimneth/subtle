@@ -85,6 +85,17 @@ public enum TokenizerScenarios {
         )
     }
 
+    public static func recognizesCommentsAfterURLs() throws {
+        let script = tokenize("Visit https://example.com // not spoken\nDone")
+        try expectEqual(
+            script.tokens.map(\.text),
+            ["visit", "https", "example", "com", "done"]
+        )
+        try expectEqual(script.cues.count, 1, "the trailing comment should be a cue")
+        try expectEqual(script.cues.first?.kind, .comment)
+        try expectEqual(script.cues.first?.text, "// not spoken")
+    }
+
     public static func excludesMarkdownHeaders() throws {
         let script = tokenize("# Introduction\nHello world")
         try expectEqual(script.tokens.map(\.text), ["hello", "world"])
@@ -157,6 +168,33 @@ public enum TokenizerScenarios {
     public static func expandsAbbreviations() throws {
         try expectEqual(texts("Dr. Smith spoke etc."), ["doctor", "smith", "spoke", "et", "cetera"])
         try expectEqual(texts("Q&A session"), ["q", "and", "a", "session"])
+    }
+
+    public static func reusesNumberFormatterAcrossCalls() throws {
+        let expected = ["one", "thousand", "two", "hundred", "fifty", "dollars"]
+        for _ in 0..<100 {
+            try expectEqual(NumberExpander.expand("$1,250") ?? [], expected)
+        }
+
+        // Script tokenization and live transcripts can expand numbers
+        // concurrently; the shared formatter must stay consistent.
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var mismatch = false
+
+        for _ in 0..<8 {
+            DispatchQueue.global().async(group: group) {
+                for _ in 0..<50 {
+                    if NumberExpander.expand("3.14") != ["three", "point", "one", "four"] {
+                        lock.lock()
+                        mismatch = true
+                        lock.unlock()
+                    }
+                }
+            }
+        }
+        group.wait()
+        try expect(!mismatch, "concurrent number expansion returned inconsistent words")
     }
 
     // MARK: - Structure

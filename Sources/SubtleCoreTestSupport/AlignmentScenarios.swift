@@ -212,6 +212,22 @@ public enum AlignmentScenarios {
         try expectEqual(update.state, .finished)
     }
 
+    // MARK: - Transcript tokenization
+
+    public static func tokenizesTranscriptsLikeScripts() throws {
+        let engine = makeEngine("state-of-the-art and/or Q&A")
+        let update = engine.feedTranscript("state-of-the-art and/or Q&A")
+        try expectEqual(update.cursorIndex, 9)
+        try expectEqual(update.state, .finished)
+    }
+
+    public static func keepsMeridiemTimesTogetherInTranscripts() throws {
+        let engine = makeEngine("the meeting is at 9:00 PM today")
+        let update = engine.feedTranscript("the meeting is at 9:00 PM today")
+        try expectEqual(update.cursorIndex, 7)
+        try expectEqual(update.state, .finished)
+    }
+
     // MARK: - Session rollover
 
     public static func preservesCursorAcrossRecognitionRollover() throws {
@@ -248,6 +264,47 @@ public enum AlignmentScenarios {
         update = engine.feedTranscript("hello wonderful world")
         try expectEqual(update.cursorIndex, 3)
         try expectEqual(update.state, .finished)
+    }
+
+    public static func punctuationRevisionsDoNotReplay() throws {
+        let engine = makeEngine("hello wonderful world")
+        var update = engine.feedTranscript("hello wonderful")
+        try expectEqual(update.cursorIndex, 2)
+
+        // Apple's recognizer retroactively adds punctuation and
+        // capitalization to words it has already reported.
+        update = engine.feedTranscript("Hello, wonderful world!")
+        try expectEqual(update.cursorIndex, 3)
+        try expectEqual(update.state, .finished)
+        try expect(!update.didJump, "punctuation-only revisions must not jump")
+    }
+
+    public static func deepRevisionDoesNotReplayTranscript() throws {
+        let scriptWords = (1...30).map { "token\($0)" }
+        let configuration = AlignmentConfiguration(lookbehind: 0)
+        let engine = makeEngine(
+            scriptWords.joined(separator: " "),
+            configuration: configuration
+        )
+
+        var transcriptWords = Array(scriptWords.prefix(20))
+        var update = engine.feedTranscript(transcriptWords.joined(separator: " "))
+        try expectEqual(update.cursorIndex, 20)
+
+        // Revise an early, already-read word and append five off-script
+        // words. Only the appended words may be processed; replaying the
+        // revised middle would accumulate a long miss streak.
+        transcriptWords[2] = "revision"
+        transcriptWords += ["extra", "banana", "orange", "purple", "silver"]
+        update = engine.feedTranscript(transcriptWords.joined(separator: " "))
+
+        try expectEqual(update.cursorIndex, 20, "revised middle must not move the cursor")
+        try expectEqual(update.consecutiveMisses, 5, "only appended words should be processed")
+        try expectEqual(
+            update.state,
+            .listening,
+            "replaying the revised tail would trigger a false hold"
+        )
     }
 
     // MARK: - Manual control and edge cases
