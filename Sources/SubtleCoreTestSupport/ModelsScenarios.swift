@@ -17,6 +17,21 @@ public enum ModelsScenarios {
         try expect(Script(body: "  \n ").isEmpty, "whitespace body should be empty")
     }
 
+    public static func scriptStatisticsFormatting() throws {
+        let statistics = ScriptStatistics.measure("Hello world. This is a test.")
+        try expectEqual(statistics.wordCount, 6)
+        try expectEqual(statistics.characterCount, 28)
+        try expectEqual(statistics.estimatedDurationString(wordsPerMinute: 120), "0:03")
+
+        try expectEqual(ScriptStatistics.formatDuration(0), "0:00")
+        try expectEqual(ScriptStatistics.formatDuration(59.6), "1:00")
+        try expectEqual(ScriptStatistics.formatDuration(3725), "1:02:05")
+
+        let longer = ScriptStatistics(wordCount: 240, characterCount: 1_200)
+        try expectEqual(longer.estimatedDuration(wordsPerMinute: 120), 120)
+        try expectEqual(longer.estimatedDurationString(wordsPerMinute: 120), "2:00")
+    }
+
     // MARK: - Script library
 
     public static func libraryCRUD() throws {
