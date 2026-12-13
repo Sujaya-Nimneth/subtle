@@ -46,6 +46,10 @@ final class ScriptTokenizerXCTests: XCTestCase {
         try TokenizerScenarios.doesNotTreatURLsAsComments()
     }
 
+    func testRecognizesCommentsAfterURLs() throws {
+        try TokenizerScenarios.recognizesCommentsAfterURLs()
+    }
+
     func testExcludesMarkdownHeaders() throws {
         try TokenizerScenarios.excludesMarkdownHeaders()
     }
