@@ -55,7 +55,9 @@ final class AudioCaptureManager: ObservableObject {
     private var isTapInstalled = false
     private var preferredInputDeviceUID: String?
     private var isRestarting = false
-    private var lastSpeechDate = Date()
+    /// Monotonic clock, matching `VADDetector`; wall-clock changes (time zone,
+    /// manual date edits) must not fabricate or hide microphone silence.
+    private var lastSpeechUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var observers: [NSObjectProtocol] = []
     private var restartTask: Task<Void, Never>?
 
@@ -124,7 +126,7 @@ final class AudioCaptureManager: ObservableObject {
         }
 
         isRunning = true
-        lastSpeechDate = Date()
+        lastSpeechUptime = ProcessInfo.processInfo.systemUptime
         isMicSilent = false
         vad.reset()
     }
@@ -311,9 +313,9 @@ final class AudioCaptureManager: ObservableObject {
         silenceDuration = state.silenceDuration
 
         if state.isSpeaking {
-            lastSpeechDate = Date()
+            lastSpeechUptime = ProcessInfo.processInfo.systemUptime
             isMicSilent = false
-        } else if Date().timeIntervalSince(lastSpeechDate) > 6 {
+        } else if ProcessInfo.processInfo.systemUptime - lastSpeechUptime > 6 {
             isMicSilent = true
         }
 
@@ -329,21 +331,91 @@ final class AudioCaptureManager: ObservableObject {
         }
     }
 
+    /// Computes a 0…1 level for whatever PCM layout the hardware reports.
+    ///
+    /// Bluetooth HFP and some USB interfaces deliver 16- or 32-bit integer
+    /// samples, and interleaved buffers store every channel in a single
+    /// pointer. Previously those cases returned zero, freezing VAD and the
+    /// level meter.
     private nonisolated static func rootMeanSquare(of buffer: AVAudioPCMBuffer) -> Float {
-        guard let channelData = buffer.floatChannelData else { return 0 }
-
         let frameCount = Int(buffer.frameLength)
         let channelCount = Int(buffer.format.channelCount)
         guard frameCount > 0, channelCount > 0 else { return 0 }
 
-        var sum: Float = 0
-        for channel in 0..<channelCount {
-            let samples = channelData[channel]
-            for frame in 0..<frameCount {
-                let sample = samples[frame]
-                sum += sample * sample
+        let isInterleaved = buffer.format.isInterleaved
+
+        if let channelData = buffer.floatChannelData {
+            if isInterleaved {
+                return PCMLevel.rootMeanSquare(
+                    UnsafeBufferPointer(
+                        start: channelData[0],
+                        count: frameCount * channelCount
+                    )
+                )
             }
+            var levels: [Float] = []
+            levels.reserveCapacity(channelCount)
+            for channel in 0..<channelCount {
+                levels.append(
+                    PCMLevel.rootMeanSquare(
+                        UnsafeBufferPointer(
+                            start: channelData[channel],
+                            count: frameCount
+                        )
+                    )
+                )
+            }
+            return PCMLevel.combined(levels)
         }
-        return sqrt(sum / Float(frameCount * channelCount))
+
+        if let channelData = buffer.int16ChannelData {
+            if isInterleaved {
+                return PCMLevel.rootMeanSquare(
+                    UnsafeBufferPointer(
+                        start: channelData[0],
+                        count: frameCount * channelCount
+                    )
+                )
+            }
+            var levels: [Float] = []
+            levels.reserveCapacity(channelCount)
+            for channel in 0..<channelCount {
+                levels.append(
+                    PCMLevel.rootMeanSquare(
+                        UnsafeBufferPointer(
+                            start: channelData[channel],
+                            count: frameCount
+                        )
+                    )
+                )
+            }
+            return PCMLevel.combined(levels)
+        }
+
+        if let channelData = buffer.int32ChannelData {
+            if isInterleaved {
+                return PCMLevel.rootMeanSquare(
+                    UnsafeBufferPointer(
+                        start: channelData[0],
+                        count: frameCount * channelCount
+                    )
+                )
+            }
+            var levels: [Float] = []
+            levels.reserveCapacity(channelCount)
+            for channel in 0..<channelCount {
+                levels.append(
+                    PCMLevel.rootMeanSquare(
+                        UnsafeBufferPointer(
+                            start: channelData[channel],
+                            count: frameCount
+                        )
+                    )
+                )
+            }
+            return PCMLevel.combined(levels)
+        }
+
+        return 0
     }
 }

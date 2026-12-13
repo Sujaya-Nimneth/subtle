@@ -9,13 +9,16 @@ import SubtleCore
 final class GlobalHotkeyManager {
 
     var onAction: ((HotkeyAction) -> Void)?
-    var onRegistrationError: ((HotkeyAction, OSStatus) -> Void)?
+    /// Reports every action that failed to register in one batch.
+    var onRegistrationErrors: (([(HotkeyAction, OSStatus)]) -> Void)?
 
     private var eventHandler: EventHandlerRef?
     private var registrations: [(action: HotkeyAction, ref: EventHotKeyRef)] = []
     private var activeBindings: [String: Hotkey] = [:]
     private var hasRegisteredBindings = false
-    private var isSuspended = false
+    /// Reference count so two shortcut recorders cannot resume global hotkeys
+    /// while the other is still capturing keys.
+    private var suspensionCount = 0
 
     private static let signature: OSType = 0x53554254 // 'SUBT'
 
@@ -35,24 +38,25 @@ final class GlobalHotkeyManager {
         // While the shortcut recorder is capturing keys, remember the new
         // bindings but leave them unregistered so they cannot swallow the
         // keystroke being recorded.
-        guard !isSuspended else { return }
+        guard suspensionCount == 0 else { return }
         registerActiveBindings()
     }
 
     /// Temporarily unregisters every global hotkey so the Carbon event handler
     /// cannot intercept keys while a shortcut is being recorded.
     func suspend() {
-        guard !isSuspended else { return }
-        isSuspended = true
-        unregisterAll()
+        suspensionCount += 1
+        if suspensionCount == 1 {
+            unregisterAll()
+        }
     }
 
     /// Re-registers the most recent bindings after recording finishes or is
-    /// cancelled.
+    /// cancelled. Registration resumes only when the last recorder finishes.
     func resume() {
-        guard isSuspended else { return }
-        isSuspended = false
-        guard hasRegisteredBindings else { return }
+        guard suspensionCount > 0 else { return }
+        suspensionCount -= 1
+        guard suspensionCount == 0, hasRegisteredBindings else { return }
         installEventHandlerIfNeeded()
         unregisterAll()
         registerActiveBindings()
@@ -66,6 +70,8 @@ final class GlobalHotkeyManager {
     }
 
     private func registerActiveBindings() {
+        var failures: [(HotkeyAction, OSStatus)] = []
+
         for (index, action) in HotkeyAction.allCases.enumerated() {
             let hotkey = activeBindings[action.rawValue] ?? action.defaultHotkey
             var reference: EventHotKeyRef?
@@ -83,8 +89,12 @@ final class GlobalHotkeyManager {
             if status == noErr, let reference {
                 registrations.append((action, reference))
             } else {
-                onRegistrationError?(action, status)
+                failures.append((action, status))
             }
+        }
+
+        if !failures.isEmpty {
+            onRegistrationErrors?(failures)
         }
     }
 

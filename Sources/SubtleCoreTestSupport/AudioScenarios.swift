@@ -55,6 +55,34 @@ public enum AudioScenarios {
         try expect(vad.lastSpeechTime == nil)
     }
 
+    // MARK: - PCM levels
+
+    public static func pcmRootMeanSquareHandlesFormats() throws {
+        let floats: [Float] = [0.5, -0.5, 0.5, -0.5]
+        let floatLevel = floats.withUnsafeBufferPointer { PCMLevel.rootMeanSquare($0) }
+        try expect(abs(floatLevel - 0.5) < 0.0001, "float RMS")
+
+        let silence = [Float](repeating: 0, count: 16)
+        let silenceLevel = silence.withUnsafeBufferPointer { PCMLevel.rootMeanSquare($0) }
+        try expectEqual(silenceLevel, 0, "silent float buffer")
+
+        let empty: [Float] = []
+        let emptyLevel = empty.withUnsafeBufferPointer { PCMLevel.rootMeanSquare($0) }
+        try expectEqual(emptyLevel, 0, "empty buffer")
+
+        let int16Samples: [Int16] = [16_384, -16_384, 16_384, -16_384]
+        let int16Level = int16Samples.withUnsafeBufferPointer { PCMLevel.rootMeanSquare($0) }
+        try expect(abs(int16Level - 0.5) < 0.001, "int16 RMS")
+
+        let int32Samples: [Int32] = [1_073_741_824, -1_073_741_824]
+        let int32Level = int32Samples.withUnsafeBufferPointer { PCMLevel.rootMeanSquare($0) }
+        try expect(abs(int32Level - 0.5) < 0.001, "int32 RMS")
+
+        try expectEqual(PCMLevel.combined([]), 0, "no channels")
+        try expect(abs(PCMLevel.combined([0.5, 0.5]) - 0.5) < 0.0001, "combined channels")
+        try expect(abs(PCMLevel.combined([0.0, 0.5]) - 0.3535) < 0.001, "uneven channels")
+    }
+
     // MARK: - Transcript assembly
 
     public static func transcriptMergeRemovesOverlap() throws {
