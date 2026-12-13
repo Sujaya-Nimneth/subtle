@@ -95,6 +95,7 @@ public enum ScenarioRegistry {
 
         // Models and persistence
         VerificationScenario(name: "Models/scriptStatistics", run: ModelsScenarios.scriptStatistics),
+        VerificationScenario(name: "Models/scriptStatisticsFormatting", run: ModelsScenarios.scriptStatisticsFormatting),
         VerificationScenario(name: "Models/libraryCRUD", run: ModelsScenarios.libraryCRUD),
         VerificationScenario(name: "Models/libraryTimestamp", run: ModelsScenarios.libraryUpdateTimestamp),
         VerificationScenario(name: "Models/libraryRoundTrip", run: ModelsScenarios.libraryPersistenceRoundTrip),

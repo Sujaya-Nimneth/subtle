@@ -38,15 +38,26 @@ final class ScriptEditorModel: ObservableObject {
         }
     }
 
-    var wordCount: Int {
-        ScriptTokenizer().tokenize(draftBody).wordCount
+    /// Cached measurements so SwiftUI re-renders never re-tokenize a script.
+    private var draftStatisticsCache: (body: String, statistics: ScriptStatistics)?
+    private var libraryStatisticsCache: [UUID: (body: String, statistics: ScriptStatistics)] = [:]
+
+    var draftStatistics: ScriptStatistics {
+        if let cache = draftStatisticsCache, cache.body == draftBody {
+            return cache.statistics
+        }
+        let statistics = ScriptStatistics.measure(draftBody)
+        draftStatisticsCache = (draftBody, statistics)
+        return statistics
     }
 
-    func estimatedDuration(wordsPerMinute: Double) -> String {
-        let seconds = Int(
-            (Double(wordCount) / max(wordsPerMinute, 1) * 60).rounded()
-        )
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    func statistics(for script: Script) -> ScriptStatistics {
+        if let cache = libraryStatisticsCache[script.id], cache.body == script.body {
+            return cache.statistics
+        }
+        let statistics = ScriptStatistics.measure(script.body)
+        libraryStatisticsCache[script.id] = (script.body, statistics)
+        return statistics
     }
 
     func loadDraft() {
@@ -161,11 +172,12 @@ struct ScriptEditorView: View {
             }
         )) {
             ForEach(store.scripts) { script in
+                let statistics = model.statistics(for: script)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(script.displayTitle)
                         .lineLimit(1)
 
-                    Text("\(script.wordCount) words · \(script.estimatedDurationString(wordsPerMinute: appState.settings.wordsPerMinute))")
+                    Text("\(statistics.wordCount) words · \(statistics.estimatedDurationString(wordsPerMinute: appState.settings.wordsPerMinute))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -246,9 +258,9 @@ struct ScriptEditorView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Text("\(model.wordCount) words")
+            Text("\(model.draftStatistics.wordCount) words")
             Text("·")
-            Text(model.estimatedDuration(wordsPerMinute: appState.settings.wordsPerMinute))
+            Text(model.draftStatistics.estimatedDurationString(wordsPerMinute: appState.settings.wordsPerMinute))
 
             if let error = store.lastError {
                 Text(error)
