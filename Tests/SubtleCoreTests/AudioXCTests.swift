@@ -12,6 +12,10 @@ final class AudioXCTests: XCTestCase {
         try AudioScenarios.vadSensitivityChangesThreshold()
     }
 
+    func testPCMRootMeanSquareHandlesFormats() throws {
+        try AudioScenarios.pcmRootMeanSquareHandlesFormats()
+    }
+
     func testVADSmoothsLevelAndResets() throws {
         try AudioScenarios.vadSmoothsLevelAndResets()
     }
