@@ -170,6 +170,33 @@ public enum TokenizerScenarios {
         try expectEqual(texts("Q&A session"), ["q", "and", "a", "session"])
     }
 
+    public static func reusesNumberFormatterAcrossCalls() throws {
+        let expected = ["one", "thousand", "two", "hundred", "fifty", "dollars"]
+        for _ in 0..<100 {
+            try expectEqual(NumberExpander.expand("$1,250") ?? [], expected)
+        }
+
+        // Script tokenization and live transcripts can expand numbers
+        // concurrently; the shared formatter must stay consistent.
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var mismatch = false
+
+        for _ in 0..<8 {
+            DispatchQueue.global().async(group: group) {
+                for _ in 0..<50 {
+                    if NumberExpander.expand("3.14") != ["three", "point", "one", "four"] {
+                        lock.lock()
+                        mismatch = true
+                        lock.unlock()
+                    }
+                }
+            }
+        }
+        group.wait()
+        try expect(!mismatch, "concurrent number expansion returned inconsistent words")
+    }
+
     // MARK: - Structure
 
     public static func tracksParagraphs() throws {
