@@ -80,6 +80,8 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Alignment/misheardSuffix", run: AlignmentScenarios.matchesMisheardSuffixes),
         VerificationScenario(name: "Alignment/spokenNumbers", run: AlignmentScenarios.alignsSpokenNumbersAndCurrency),
         VerificationScenario(name: "Alignment/cuesSkipped", run: AlignmentScenarios.skipsNonSpokenCues),
+        VerificationScenario(name: "Alignment/transcriptTokenization", run: AlignmentScenarios.tokenizesTranscriptsLikeScripts),
+        VerificationScenario(name: "Alignment/meridiemTranscript", run: AlignmentScenarios.keepsMeridiemTimesTogetherInTranscripts),
         VerificationScenario(name: "Alignment/rollover", run: AlignmentScenarios.preservesCursorAcrossRecognitionRollover),
         VerificationScenario(name: "Alignment/emptyTranscript", run: AlignmentScenarios.emptyTranscriptStartsAFreshSession),
         VerificationScenario(name: "Alignment/revisions", run: AlignmentScenarios.revisionsDoNotDoubleAdvance),

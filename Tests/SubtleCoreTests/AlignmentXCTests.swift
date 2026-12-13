@@ -99,6 +99,16 @@ final class ScriptAlignmentXCTests: XCTestCase {
         try AlignmentScenarios.skipsNonSpokenCues()
     }
 
+    // Transcript tokenization
+
+    func testTokenizesTranscriptsLikeScripts() throws {
+        try AlignmentScenarios.tokenizesTranscriptsLikeScripts()
+    }
+
+    func testKeepsMeridiemTimesTogetherInTranscripts() throws {
+        try AlignmentScenarios.keepsMeridiemTimesTogetherInTranscripts()
+    }
+
     // Session rollover
 
     func testPreservesCursorAcrossRecognitionRollover() throws {
