@@ -258,7 +258,10 @@ public final class NotchWindowController: ObservableObject {
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled, let self else { return }
             guard self.isVisible, self.isExpanded else { return }
-            guard !self.panel.frame.contains(NSEvent.mouseLocation) else { return }
+            let mouseLocation = NSEvent.mouseLocation
+            guard !self.panel.frame.contains(mouseLocation),
+                  !self.hoverPanel.frame.contains(mouseLocation)
+            else { return }
 
             if self.settings.clickThrough {
                 self.controlsRevealed = false

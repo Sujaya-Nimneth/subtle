@@ -8,9 +8,26 @@ import SwiftUI
 @MainActor
 final class WindowManager {
 
+    /// `NSWindow.delegate` is weak, so the manager retains each observer for
+    /// the lifetime of its window.
+    private final class WindowCloseObserver: NSObject, NSWindowDelegate {
+        private let onClose: @MainActor () -> Void
+
+        init(onClose: @escaping @MainActor () -> Void) {
+            self.onClose = onClose
+        }
+
+        func windowWillClose(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                onClose()
+            }
+        }
+    }
+
     private var editorWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
+    private var closeObservers: [WindowCloseObserver] = []
 
     func showEditor(appState: AppState) {
         if let editorWindow {
@@ -24,7 +41,14 @@ final class WindowManager {
             rootView: ScriptEditorView(
                 appState: appState,
                 store: appState.scriptStore
-            )
+            ),
+            onClose: { [weak self, weak appState] in
+                // Deliver the draft flush synchronously before the hosting
+                // view (and its editor model) is released.
+                NotificationCenter.default.post(name: .flushScriptEditorDraft, object: nil)
+                appState?.scriptStore.saveNow()
+                self?.editorWindow = nil
+            }
         )
         editorWindow = window
         present(window)
@@ -42,7 +66,10 @@ final class WindowManager {
             rootView: SettingsView(
                 appState: appState,
                 store: appState.settingsStore
-            )
+            ),
+            onClose: { [weak self] in
+                self?.settingsWindow = nil
+            }
         )
         settingsWindow = window
         present(window)
@@ -57,7 +84,15 @@ final class WindowManager {
         let window = makeWindow(
             title: "Welcome to Subtle",
             size: NSSize(width: 660, height: 560),
-            rootView: OnboardingView(appState: appState)
+            rootView: OnboardingView(appState: appState),
+            onClose: { [weak self, weak appState] in
+                // Closing the window while "Test Microphone" is active must
+                // release the input device, unless a presentation owns it.
+                if let appState, !appState.isPresenting {
+                    appState.speechEngine.capture.stop()
+                }
+                self?.onboardingWindow = nil
+            }
         )
         window.styleMask.remove(.resizable)
         onboardingWindow = window
@@ -74,7 +109,8 @@ final class WindowManager {
     private func makeWindow<Content: View>(
         title: String,
         size: NSSize,
-        rootView: Content
+        rootView: Content,
+        onClose: (@MainActor () -> Void)? = nil
     ) -> NSWindow {
         let hosting = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: hosting)
@@ -85,6 +121,13 @@ final class WindowManager {
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.center()
+
+        if let onClose {
+            let observer = WindowCloseObserver(onClose: onClose)
+            closeObservers.append(observer)
+            window.delegate = observer
+        }
+
         return window
     }
 
