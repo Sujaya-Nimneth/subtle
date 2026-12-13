@@ -17,16 +17,30 @@ final class ScriptEditorModel: ObservableObject {
     let store: ScriptStore
     private var saveTask: Task<Void, Never>?
     private var terminateObserver: NSObjectProtocol?
+    private var flushObserver: NSObjectProtocol?
 
     init(store: ScriptStore) {
         self.store = store
 
+        // Both notifications are posted on the main thread. Deliver
+        // synchronously (queue: nil) so the draft is committed before
+        // AppState persists and the process exits.
         terminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
-            queue: .main
+            queue: nil
         ) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
+                self?.saveNow()
+            }
+        }
+
+        flushObserver = NotificationCenter.default.addObserver(
+            forName: .flushScriptEditorDraft,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
                 self?.saveNow()
             }
         }
@@ -35,6 +49,9 @@ final class ScriptEditorModel: ObservableObject {
     deinit {
         if let terminateObserver {
             NotificationCenter.default.removeObserver(terminateObserver)
+        }
+        if let flushObserver {
+            NotificationCenter.default.removeObserver(flushObserver)
         }
     }
 
@@ -311,15 +328,19 @@ struct ScriptEditorView: View {
             model.clearDraft()
         }
         store.deleteScript(id: id)
-        if let selected = store.selectedScript {
-            appState.selectScript(selected.id)
-        }
+        // Sync selection even when the last script was deleted (nil).
+        appState.selectScript(store.selectedScriptID)
     }
 
     private func handleImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
+
+            // The pending draft belongs to the outgoing selection; commit it
+            // before the import switches selection and reloads the editor.
+            model.saveNow()
+
             let accessed = url.startAccessingSecurityScopedResource()
             defer {
                 if accessed {
