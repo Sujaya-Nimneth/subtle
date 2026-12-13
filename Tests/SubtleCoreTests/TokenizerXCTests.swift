@@ -90,6 +90,10 @@ final class ScriptTokenizerXCTests: XCTestCase {
         try TokenizerScenarios.expandsAbbreviations()
     }
 
+    func testReusesNumberFormatterAcrossCalls() throws {
+        try TokenizerScenarios.reusesNumberFormatterAcrossCalls()
+    }
+
     func testTracksParagraphs() throws {
         try TokenizerScenarios.tracksParagraphs()
     }

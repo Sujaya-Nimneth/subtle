@@ -259,19 +259,29 @@ public enum NumberExpander {
 
     // MARK: - Number formatting
 
+    /// `NumberFormatter` is expensive to create and not thread-safe, so one
+    /// shared spell-out formatter is reused behind a lock. Script tokenization
+    /// can run on a background task while live transcripts expand numbers on
+    /// the main actor.
+    private static let spellOutLock = NSLock()
+    private static let spellOutFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .spellOut
+        formatter.locale = Locale(identifier: "en_US")
+        return formatter
+    }()
+
     private static func numberWords(_ raw: String) -> [String]? {
         let cleaned = raw.replacingOccurrences(of: ",", with: "")
         guard !cleaned.isEmpty,
               let decimal = Decimal(string: cleaned, locale: Locale(identifier: "en_US_POSIX"))
         else { return nil }
 
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .spellOut
-        formatter.locale = Locale(identifier: "en_US")
+        spellOutLock.lock()
+        let spelled = spellOutFormatter.string(from: NSDecimalNumber(decimal: decimal))
+        spellOutLock.unlock()
 
-        guard let spelled = formatter.string(from: NSDecimalNumber(decimal: decimal)) else {
-            return nil
-        }
+        guard let spelled else { return nil }
         return splitSpelled(spelled)
     }
 

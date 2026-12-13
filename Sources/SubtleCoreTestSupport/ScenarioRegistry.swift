@@ -51,6 +51,7 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Tokenizer/meridiemTimes", run: TokenizerScenarios.expandsMeridiemTimesConsistently),
         VerificationScenario(name: "Tokenizer/groupedNumbersAndDecimals", run: TokenizerScenarios.expandsGroupedNumbersAndDecimals),
         VerificationScenario(name: "Tokenizer/abbreviations", run: TokenizerScenarios.expandsAbbreviations),
+        VerificationScenario(name: "Tokenizer/numberFormatterReuse", run: TokenizerScenarios.reusesNumberFormatterAcrossCalls),
         VerificationScenario(name: "Tokenizer/paragraphs", run: TokenizerScenarios.tracksParagraphs),
         VerificationScenario(name: "Tokenizer/sourceRanges", run: TokenizerScenarios.preservesSourceRanges),
         VerificationScenario(name: "Tokenizer/expandedRanges", run: TokenizerScenarios.expandedTokensShareSourceRange),
