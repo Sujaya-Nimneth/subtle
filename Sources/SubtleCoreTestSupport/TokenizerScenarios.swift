@@ -85,6 +85,17 @@ public enum TokenizerScenarios {
         )
     }
 
+    public static func recognizesCommentsAfterURLs() throws {
+        let script = tokenize("Visit https://example.com // not spoken\nDone")
+        try expectEqual(
+            script.tokens.map(\.text),
+            ["visit", "https", "example", "com", "done"]
+        )
+        try expectEqual(script.cues.count, 1, "the trailing comment should be a cue")
+        try expectEqual(script.cues.first?.kind, .comment)
+        try expectEqual(script.cues.first?.text, "// not spoken")
+    }
+
     public static func excludesMarkdownHeaders() throws {
         let script = tokenize("# Introduction\nHello world")
         try expectEqual(script.tokens.map(\.text), ["hello", "world"])

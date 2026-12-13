@@ -40,6 +40,7 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Tokenizer/lowercaseCues", run: TokenizerScenarios.acceptsLowercaseKnownCues),
         VerificationScenario(name: "Tokenizer/comments", run: TokenizerScenarios.excludesLineComments),
         VerificationScenario(name: "Tokenizer/urlsAreNotComments", run: TokenizerScenarios.doesNotTreatURLsAsComments),
+        VerificationScenario(name: "Tokenizer/urlThenComment", run: TokenizerScenarios.recognizesCommentsAfterURLs),
         VerificationScenario(name: "Tokenizer/markdownHeaders", run: TokenizerScenarios.excludesMarkdownHeaders),
         VerificationScenario(name: "Tokenizer/hashWithoutSpace", run: TokenizerScenarios.hashWithoutSpaceIsNotAHeader),
         VerificationScenario(name: "Tokenizer/numbers", run: TokenizerScenarios.expandsNumbers),
