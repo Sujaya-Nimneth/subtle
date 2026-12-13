@@ -140,6 +140,8 @@ final class AppState: ObservableObject {
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
         }
+        // Flush the editor draft synchronously before the stores persist.
+        NotificationCenter.default.post(name: .flushScriptEditorDraft, object: nil)
         saveNow()
     }
 
