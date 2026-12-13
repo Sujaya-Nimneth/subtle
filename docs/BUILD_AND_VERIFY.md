@@ -19,7 +19,7 @@ locally through `SubtleVerification`.
 ## Quick start
 
 ```bash
-# Full local verification (97 behavioral checks; XCTest when Xcode is installed)
+# Full local verification (105 behavioral checks; XCTest when Xcode is installed)
 Scripts/test.sh
 
 # Build a signed release app bundle into build/Subtle.app
@@ -46,13 +46,32 @@ Scripts/build-app.sh --no-sandbox debug
 SANDBOX=0 Scripts/build-app.sh debug
 ```
 
+Build a Universal Binary and verify both architectures:
+
+```bash
+Scripts/build-app.sh release --universal
+lipo -archs build/Subtle.app/Contents/MacOS/Subtle   # arm64 x86_64
+```
+
+Sign with a distribution identity instead of ad-hoc. Non-ad-hoc identities
+automatically enable the hardened runtime and a secure timestamp:
+
+```bash
+Scripts/build-app.sh release --universal \
+  --sign "Developer ID Application: Your Name (TEAMID)"
+```
+
+The sandboxed build carries `com.apple.security.files.user-selected.read-only`
+so Powerbox can grant read access to scripts chosen through the editor's open
+panel, in addition to audio input. Network access remains disabled.
+
 ## Testing
 
 | Command | What it runs | Requirements |
 | --- | --- | --- |
 | `Scripts/test.sh` | Verification runner + XCTest if Xcode is selected | CLT or Xcode |
-| `swift run SubtleVerification` | 97 framework-free behavioral checks | CLT or Xcode |
-| `swift test` | XCTest suite (97 test methods) | Xcode 16+ |
+| `swift run SubtleVerification` | 105 framework-free behavioral checks | CLT or Xcode |
+| `swift test` | XCTest suite (105 test methods) | Xcode 16+ |
 
 `SubtleCoreTestSupport` contains the scenario bodies once. The XCTest bridges in
 `Tests/SubtleCoreTests` and the `SubtleVerification` executable both call into it,
@@ -61,14 +80,18 @@ so local and CI behavior cannot drift.
 The scenarios cover:
 
 - tokenizer normalization, numbers, currency, percentages, ordinals, times,
-  abbreviations, cues, comments, headers, paragraphs, and source ranges;
+  abbreviations, cues (including comments after URLs), headers, paragraphs, and
+  source ranges;
 - fuzzy matching, normal reading, partial streaming words, stutters, fillers,
   skipped sentences, guarded jumps, stop-word anti-jump protection, ad-lib hold
   and re-lock, homophones, spoken numbers/currency, and recognition rollover;
-- transcript synchronization after a manual reset;
-- VAD, transcript overlap merging, and rollover planning;
-- script CRUD, persistence, corrupt-file recovery, imports, settings
-  decoding/clamping, and hotkey defaults;
+- transcript synchronization after a manual reset, punctuation-only revisions,
+  hyphenated/slashed/ampersand transcript tokens, meridiem times, and the
+  deep-revision replay guard;
+- VAD, float/int16/int32 PCM levels, transcript overlap merging, and rollover
+  planning;
+- script CRUD, persistence, corrupt-file recovery, imports, cached script
+  statistics, settings decoding/clamping, and hotkey defaults;
 - notch, fallback, narrow/short screen, multi-display, and menu-bar-height
   geometry;
 - smooth scroll convergence and WPM auto-advance accumulation.
@@ -299,8 +322,11 @@ OSStatus. Record a different combination.
 
 ### The sandbox blocks a file import
 
-The editor uses `startAccessingSecurityScopedResource()` for files chosen through
-the open panel. If you add another import path, use a security-scoped URL.
+The sandboxed build includes
+`com.apple.security.files.user-selected.read-only`, which Powerbox requires for
+`.fileImporter`. The editor also calls `startAccessingSecurityScopedResource()`
+for the chosen URL. Keep both the entitlement and the scoped access when adding
+another import path.
 
 ### Xcode cannot resolve the local package
 
@@ -309,10 +335,12 @@ Ensure the project and package are in the same checkout.
 
 ## Release checklist
 
-- [ ] `Scripts/test.sh` passes (97/97)
+- [ ] `Scripts/test.sh` passes (105/105)
 - [ ] `swift test` passes under Xcode
 - [ ] `Scripts/build-app.sh release` succeeds
-- [ ] Entitlements show sandbox + audio input and network client `false`
+- [ ] `Scripts/build-app.sh release --universal` reports `arm64 x86_64`
+- [ ] Entitlements show sandbox + audio input + user-selected read-only, and
+      network client `false`
 - [ ] Offline presentation works with Wi-Fi disabled
 - [ ] Stealth mode hides the overlay in a real screen share
 - [ ] All six hotkeys work while Keynote has focus

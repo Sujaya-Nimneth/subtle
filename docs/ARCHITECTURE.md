@@ -32,11 +32,13 @@ Sources/
 │   │   └── ScriptAlignmentEngine.swift
 │   ├── Audio/
 │   │   ├── VADDetector.swift         RMS VAD with attack/release smoothing
+│   │   ├── PCMLevel.swift            Float/int16/int32 RMS normalization
 │   │   ├── TranscriptAssembler.swift Overlap-safe session transcript joining
 │   │   ├── SpeechSessionPlanner.swift 45–50 s rollover policy
 │   │   └── AutoAdvanceAccumulator.swift WPM → whole-word advances
 │   ├── Models/
 │   │   ├── Script.swift              Document + word count + duration
+│   │   ├── ScriptStatistics.swift    Cached counts/durations for views
 │   │   ├── ScriptLibrary.swift       Atomic JSON library, import, recovery
 │   │   ├── ScriptStore.swift         Observable wrapper with autosave
 │   │   ├── AppSettings.swift         Forgiving Codable preferences
@@ -109,6 +111,9 @@ overlay can highlight the written text without re-deriving positions.
 - **Expanded tokens** (e.g., `$50` → `fifty`, `dollars`) share the source range of
   the written amount. The overlay highlights the whole amount while either word is
   active.
+- **Transcript chunks** use the same clock-time and symbol rules as scripts, so
+  `9:00 PM` stays `nine pm` and `state-of-the-art`, `and/or`, and `Q&A` split into
+  the same words the tokenizer expects.
 
 ## Alignment engine
 
@@ -138,9 +143,14 @@ streaming-prefix rule, so `their`/`there`, `presentations`, and partial words li
 `presen` all match without turning short stop words into false positives.
 
 **Transcript diffing.** `feedTranscript` keeps the last transcript words and
-processes only the new or revised suffix. `beginNewRecognitionSession()` clears the
-diff without moving the cursor; `synchronizeTranscript(_:)` marks a cumulative
-transcript as already processed after a manual reset.
+processes only the new or revised suffix. Diff keys use normalized letters and
+digits only, so retroactive punctuation and capitalization from the recognizer
+cannot replay the session. When a revision lands deeper than the replay window
+(six words by default), the revised middle is treated as already-read speech and
+only words appended since the previous update are processed.
+`beginNewRecognitionSession()` clears the diff without moving the cursor;
+`synchronizeTranscript(_:)` marks a cumulative transcript as already processed
+after a manual reset.
 
 ## Audio pipeline
 
@@ -150,10 +160,12 @@ transcript as already processed after a manual reset.
 - Selects the preferred input through `kAudioOutputUnitProperty_CurrentDevice`.
 - Reads the input node's output format, falling back to the input format, and
   refuses to install a tap with a zero sample rate or channel count.
-- Computes RMS on the audio thread and processes VAD on the main thread.
+- Computes RMS on the audio thread for interleaved and non-interleaved float,
+  16-bit, and 32-bit PCM, then processes VAD on the main thread.
 - Rebuilds the tap after `AVAudioEngineConfigurationChange` or a CoreAudio default
   input change, with a short debounce and a failure callback.
-- Reports a silent microphone after six seconds without speech.
+- Reports a silent microphone after six seconds without speech, measured on the
+  monotonic system uptime clock.
 
 `OfflineSpeechEngine`:
 
@@ -166,9 +178,11 @@ transcript as already processed after a manual reset.
   ends, so boundary words are not dropped.
 - Commits the old partial transcript, deduplicates the overlap with
   `TranscriptAssembler`, and ignores late results from older generations.
-- Recovers from benign recognizer errors with exponential backoff; after five
-  failed restarts it stops with an actionable message and the app can switch to
-  VAD, fixed-WPM, or manual mode.
+- Publishes a `recovering` status for transient recognizer errors while
+  exponential-backoff retries run; after five failed restarts it stops with an
+  actionable message and the app can switch to VAD, fixed-WPM, or manual mode.
+- Guards every post-`await` continuation against stop/restart races, so a slow
+  permission prompt cannot resurrect a cancelled session.
 
 ## Windowing
 
@@ -195,7 +209,11 @@ active app.
 
 Click-through mode keeps the main panel ignoring mouse events; a 10 pt top-edge
 strip reveals the controls and temporarily makes the panel interactive. Hovering
-the notch itself expands it when click-through is off.
+the notch itself expands it when click-through is off. The status dot remains
+visible while the controls fade. The renderer reserves bottom padding so closing
+lines reach the focal line, shows a thin progress strip, supports click-to-jump on
+a word when interactive, and converts wheel/trackpad gestures into cursor nudges
+in Manual or paused mode.
 
 ## Presentation state and modes
 
@@ -211,9 +229,12 @@ the notch itself expands it when click-through is off.
 
 A `PresentationActivity` token disables display sleep and App Nap while
 presenting. Pausing, finishing, failing, or hiding the overlay releases it.
-`AppState` also mirrors overlay visibility, applies settings live, refreshes
-permissions when the app becomes active or the Mac wakes, and pauses presentation
-if the selected script is edited.
+`AppState` also mirrors overlay visibility and expansion, keeps input-device menus
+live with a lightweight CoreAudio observer, applies settings live (restarting the
+active mode on a mode or locale change), refreshes permissions when the app
+becomes active or the Mac wakes, and pauses presentation if the selected script
+is edited. Window close delegates flush editor drafts synchronously and stop an
+onboarding microphone test unless a presentation owns the capture.
 
 ## Persistence
 
@@ -225,7 +246,8 @@ if the selected script is edited.
   Decoding is per-key forgiving: missing, unknown, or malformed values fall back
   to defaults, then values are clamped to safe ranges.
 - Autosave is debounced (scripts 500 ms in the editor, 500 ms in the store;
-  settings 400 ms). Termination calls `saveNow()` on both stores.
+  settings 400 ms). Window close and termination flush the active editor draft
+  synchronously before `saveNow()` persists both stores.
 
 ## Threading and safety
 
@@ -250,7 +272,7 @@ appends, so a request is never ended while a buffer is in flight.
 | Invalid input format | Capture refuses to start instead of crashing |
 | Device unplugged / AirPods change | Tap rebuilt; capture failure reported if it cannot recover |
 | Silent microphone | Status warning after six seconds |
-| Recognizer error | Benign errors restart with backoff; repeated failures stop cleanly |
+| Recognizer error | Shows “Reconnecting…” while backoff retries run; repeated failures stop cleanly |
 | Corrupt scripts file | Backup + welcome script, never data destruction |
 | Empty script | Overlay empty state; Present opens the library |
 
@@ -263,18 +285,21 @@ functions. Two runners execute the same bodies:
   Line Tools.
 - `SubtleCoreTests` — XCTest bridges for Xcode and CI.
 
-The scenarios cover tokenization, numbers/currency, cues, ranges, fuzzy matching,
-normal reading, stutters, fillers, skips, guarded jumps, stop-word protection,
-ad-lib recovery, homophones, recognition rollover, transcript synchronization,
-VAD, transcript merging, rollover policy, script persistence, corrupt-file
-recovery, settings decoding/clamping, hotkeys, notch/fallback geometry, smooth
-scrolling, and WPM accumulation.
+The scenarios cover tokenization, numbers/currency, cues (including comments
+after URLs), ranges, fuzzy matching, normal reading, stutters, fillers, skips,
+guarded jumps, stop-word protection, ad-lib recovery, homophones, recognition
+rollover, transcript synchronization, punctuation revisions, transcript chunking,
+deep-revision replay protection, VAD, PCM levels, transcript merging, rollover
+policy, script statistics, persistence, corrupt-file recovery, settings
+decoding/clamping, hotkeys, notch/fallback geometry, smooth scrolling, and WPM
+accumulation.
 
 ## Privacy
 
 - Audio is consumed in memory and discarded; it is never written to disk.
 - Recognition is forced on-device and fails closed if on-device assets are absent.
 - Scripts and settings stay in the app's sandbox container and `UserDefaults`.
-- The sandbox has audio input but no network client entitlement.
+- The sandbox has audio input and read-only access to user-selected script files,
+  but no network client entitlement.
 - Stealth mode uses `NSWindow.sharingType = .none` so screen-sharing apps do not
   capture the overlay.
