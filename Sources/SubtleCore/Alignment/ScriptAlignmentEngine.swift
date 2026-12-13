@@ -129,7 +129,11 @@ public final class ScriptAlignmentEngine {
 
     private struct TranscriptWord: Equatable {
         let raw: String
-        let key: String
+        /// Canonical words used for matching, matching `ScriptTokenizer`.
+        let matchWords: [String]
+
+        /// Stable diff key; punctuation and casing are already normalized.
+        var key: String { matchWords.joined(separator: " ") }
     }
 
     private struct MatchResult {
@@ -214,33 +218,36 @@ public final class ScriptAlignmentEngine {
     /// that already manage their own transcript diffing.
     @discardableResult
     public func process(_ words: [RecognizedWord]) -> AlignmentUpdate {
+        process(matchWords: words.flatMap { TextNormalizer.matchWords(for: $0.text) })
+    }
+
+    /// Feeds already-normalized match words into the matcher.
+    private func process(matchWords: [String]) -> AlignmentUpdate {
         var didAdvance = false
         var didJump = false
         var lastConfidence = 0.0
 
-        for word in words {
-            for matchWord in TextNormalizer.matchWords(for: word.text) {
-                guard !matchWord.isEmpty else { continue }
+        for matchWord in matchWords {
+            guard !matchWord.isEmpty else { continue }
 
-                if TextNormalizer.isFiller(matchWord) {
-                    // Fillers are ignored unless the script itself contains the
-                    // filler at the cursor (in which case the speaker is reading it).
-                    if currentToken?.isFiller == true, currentToken?.text == matchWord {
-                        // fall through and match normally
-                    } else {
-                        continue
-                    }
+            if TextNormalizer.isFiller(matchWord) {
+                // Fillers are ignored unless the script itself contains the
+                // filler at the cursor (in which case the speaker is reading it).
+                if currentToken?.isFiller == true, currentToken?.text == matchWord {
+                    // fall through and match normally
+                } else {
+                    continue
                 }
-
-                if state == .idle {
-                    state = .listening
-                }
-
-                let result = match(matchWord)
-                didAdvance = didAdvance || result.advanced
-                didJump = didJump || result.jumped
-                lastConfidence = result.confidence
             }
+
+            if state == .idle {
+                state = .listening
+            }
+
+            let result = match(matchWord)
+            didAdvance = didAdvance || result.advanced
+            didJump = didJump || result.jumped
+            lastConfidence = result.confidence
         }
 
         return AlignmentUpdate(
@@ -273,7 +280,7 @@ public final class ScriptAlignmentEngine {
             return currentUpdate(didAdvance: false, didJump: false, confidence: 0)
         }
 
-        return process(newWords.map { RecognizedWord(text: $0.raw) })
+        return process(matchWords: newWords.flatMap(\.matchWords))
     }
 
     // MARK: - Matching
@@ -414,17 +421,64 @@ public final class ScriptAlignmentEngine {
         )
     }
 
+    /// Splits a live transcript into the same units the script tokenizer
+    /// produces: clock times keep their meridiem suffix, and hyphenated,
+    /// slashed, and ampersand tokens split into separate match words.
+    private static let transcriptChunkRegex = try? NSRegularExpression(
+        pattern: #"(?:\d{1,2}(?::\d{2})?(?::\d{2})?[ \t]*(?:a\.?m\.?|p\.?m\.?))|\S+"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let transcriptWordRegex = try? NSRegularExpression(
+        pattern: #"[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*|&|%|\+"#
+    )
+
     private static func transcriptWords(_ transcript: String) -> [TranscriptWord] {
-        transcript
-            .split(whereSeparator: { $0.isWhitespace })
-            .map { substring in
-                let raw = String(substring)
-                // Compare letters and digits only. SFSpeechRecognizer
-                // retroactively adds punctuation and capitalization to words
-                // it already reported; keying on punctuation would collapse
-                // the common prefix and replay the whole session.
-                return TranscriptWord(raw: raw, key: TextNormalizer.normalizeWord(raw))
+        guard let chunkRegex = transcriptChunkRegex else { return [] }
+        let nsTranscript = transcript as NSString
+        let chunkMatches = chunkRegex.matches(
+            in: transcript,
+            options: [],
+            range: NSRange(location: 0, length: nsTranscript.length)
+        )
+
+        var words: [TranscriptWord] = []
+
+        for chunkMatch in chunkMatches {
+            let chunk = nsTranscript.substring(with: chunkMatch.range)
+
+            // Expand numbers, currency, percentages, and times exactly as the
+            // script side does. Keeping "9:00 PM" together preserves the
+            // meridiem instead of producing "nine oclock" + "pm".
+            if let expanded = NumberExpander.expand(chunk), !expanded.isEmpty {
+                words.append(TranscriptWord(raw: chunk, matchWords: expanded))
+                continue
             }
+
+            guard let wordRegex = transcriptWordRegex else { continue }
+            let nsChunk = chunk as NSString
+            let wordMatches = wordRegex.matches(
+                in: chunk,
+                options: [],
+                range: NSRange(location: 0, length: nsChunk.length)
+            )
+
+            for wordMatch in wordMatches {
+                let rawWord = nsChunk.substring(with: wordMatch.range)
+                let word: String
+                switch rawWord {
+                case "&": word = "and"
+                case "%": word = "percent"
+                case "+": word = "plus"
+                default: word = TextNormalizer.normalizeWord(rawWord)
+                }
+
+                guard !word.isEmpty else { continue }
+                words.append(TranscriptWord(raw: rawWord, matchWords: [word]))
+            }
+        }
+
+        return words
     }
 
     private static func commonPrefixLength(_ lhs: [TranscriptWord], _ rhs: [TranscriptWord]) -> Int {

@@ -212,6 +212,22 @@ public enum AlignmentScenarios {
         try expectEqual(update.state, .finished)
     }
 
+    // MARK: - Transcript tokenization
+
+    public static func tokenizesTranscriptsLikeScripts() throws {
+        let engine = makeEngine("state-of-the-art and/or Q&A")
+        let update = engine.feedTranscript("state-of-the-art and/or Q&A")
+        try expectEqual(update.cursorIndex, 9)
+        try expectEqual(update.state, .finished)
+    }
+
+    public static func keepsMeridiemTimesTogetherInTranscripts() throws {
+        let engine = makeEngine("the meeting is at 9:00 PM today")
+        let update = engine.feedTranscript("the meeting is at 9:00 PM today")
+        try expectEqual(update.cursorIndex, 7)
+        try expectEqual(update.state, .finished)
+    }
+
     // MARK: - Session rollover
 
     public static func preservesCursorAcrossRecognitionRollover() throws {
