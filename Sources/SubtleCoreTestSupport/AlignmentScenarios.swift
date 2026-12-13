@@ -250,6 +250,19 @@ public enum AlignmentScenarios {
         try expectEqual(update.state, .finished)
     }
 
+    public static func punctuationRevisionsDoNotReplay() throws {
+        let engine = makeEngine("hello wonderful world")
+        var update = engine.feedTranscript("hello wonderful")
+        try expectEqual(update.cursorIndex, 2)
+
+        // Apple's recognizer retroactively adds punctuation and
+        // capitalization to words it has already reported.
+        update = engine.feedTranscript("Hello, wonderful world!")
+        try expectEqual(update.cursorIndex, 3)
+        try expectEqual(update.state, .finished)
+        try expect(!update.didJump, "punctuation-only revisions must not jump")
+    }
+
     // MARK: - Manual control and edge cases
 
     public static func synchronizeTranscriptSkipsOldSpeech() throws {
