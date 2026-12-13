@@ -126,6 +126,7 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Audio/vadSpeech", run: AudioScenarios.vadDetectsSpeechAndSilence),
         VerificationScenario(name: "Audio/vadSensitivity", run: AudioScenarios.vadSensitivityChangesThreshold),
         VerificationScenario(name: "Audio/vadSmoothing", run: AudioScenarios.vadSmoothsLevelAndResets),
+        VerificationScenario(name: "Audio/pcmLevels", run: AudioScenarios.pcmRootMeanSquareHandlesFormats),
         VerificationScenario(name: "Audio/transcriptMerge", run: AudioScenarios.transcriptMergeRemovesOverlap),
         VerificationScenario(name: "Audio/transcriptSessions", run: AudioScenarios.transcriptAssemblerTracksSessions),
         VerificationScenario(name: "Audio/transcriptTailHandoff", run: AudioScenarios.transcriptAssemblerHandsOffOverlapTail),

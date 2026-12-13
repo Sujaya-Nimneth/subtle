@@ -62,6 +62,8 @@ final class AppState: ObservableObject {
     private var lastLoadedBody: String?
     private var lastErrorMessage: String?
     private var lastRegisteredHotkeys: [String: Hotkey]?
+    private var hotkeyRegistrationFailures: [(HotkeyAction, OSStatus)] = []
+    private var duplicateHotkeyWarning: String?
     private var wakeObserver: NSObjectProtocol?
     private var activationObserver: NSObjectProtocol?
 
@@ -154,11 +156,42 @@ final class AppState: ObservableObject {
                 self?.performHotkey(action)
             }
         }
-        hotkeys.onRegistrationError = { [weak self] action, status in
+        hotkeys.onRegistrationErrors = { [weak self] failures in
             Task { @MainActor in
-                self?.hotkeyWarning = "Could not register \(action.displayName) (OSStatus \(status))."
+                self?.hotkeyRegistrationFailures = failures
+                self?.updateHotkeyWarning()
             }
         }
+    }
+
+    private func updateHotkeyWarning() {
+        var parts: [String] = []
+
+        if let duplicateHotkeyWarning {
+            parts.append(duplicateHotkeyWarning)
+        }
+        if !hotkeyRegistrationFailures.isEmpty {
+            let names = hotkeyRegistrationFailures
+                .map { "\($0.0.displayName) (OSStatus \($0.1))" }
+                .joined(separator: ", ")
+            parts.append("Could not register \(names).")
+        }
+
+        hotkeyWarning = parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// Two Subtle actions bound to the same chord would fight over one Carbon
+    /// registration. Surface the conflict instead of silently losing a key.
+    private static func duplicateHotkeyWarning(for settings: AppSettings) -> String? {
+        var seen: [Hotkey: HotkeyAction] = [:]
+        for action in HotkeyAction.allCases {
+            let hotkey = settings.hotkey(for: action)
+            if let existing = seen[hotkey] {
+                return "\(action.displayName) and \(existing.displayName) both use \(hotkey.displayString)."
+            }
+            seen[hotkey] = action
+        }
+        return nil
     }
 
     private func wireSpeech() {
@@ -245,7 +278,9 @@ final class AppState: ObservableObject {
 
         if initial || lastRegisteredHotkeys != newSettings.hotkeys {
             lastRegisteredHotkeys = newSettings.hotkeys
-            hotkeyWarning = nil
+            hotkeyRegistrationFailures = []
+            duplicateHotkeyWarning = Self.duplicateHotkeyWarning(for: newSettings)
+            updateHotkeyWarning()
             hotkeys.register(bindings: newSettings.hotkeys)
         }
 
@@ -254,7 +289,12 @@ final class AppState: ObservableObject {
         if previous.inputDeviceUID != newSettings.inputDeviceUID {
             refreshAudioDevices()
         }
-        if isPresenting, previous.mode != newSettings.mode {
+        if isPresenting,
+           previous.mode != newSettings.mode
+            || previous.speechLocaleIdentifier != newSettings.speechLocaleIdentifier {
+            // speechEngine.apply(settings:) has already stopped a running
+            // engine and adopted the new locale; restart the active mode so
+            // every mode picks the change up through one lifecycle.
             restartActiveMode()
         }
     }
@@ -443,6 +483,14 @@ final class AppState: ObservableObject {
 
         case .vadPace:
             speechEngine.stop()
+            // VAD Pace owns the capture directly, so it must also observe
+            // device failures; otherwise a disconnected microphone silently
+            // freezes the scroll.
+            speechEngine.capture.failureHandler = { [weak self] message in
+                Task { @MainActor in
+                    self?.handleCaptureFailure(message, generation: generation)
+                }
+            }
             do {
                 try await speechEngine.capture.start()
 
@@ -451,6 +499,7 @@ final class AppState: ObservableObject {
                       isPresenting
                 else {
                     if generation == startGeneration {
+                        speechEngine.capture.failureHandler = nil
                         speechEngine.capture.stop()
                     }
                     return
@@ -551,6 +600,11 @@ final class AppState: ObservableObject {
         statusMessage = "Complete"
     }
 
+    private func handleCaptureFailure(_ message: String, generation: Int) {
+        guard generation == startGeneration, isPresenting else { return }
+        failPresentation(message)
+    }
+
     private func failPresentation(_ message: String) {
         cancelStartTask()
         lastErrorMessage = message
@@ -593,8 +647,14 @@ final class AppState: ObservableObject {
     private func handleSpeechStatus(_ status: SpeechEngineStatus) {
         switch status {
         case .listening, .rollingOver:
+            lastErrorMessage = nil
             if isPresenting {
                 statusMessage = alignmentState == .holding ? "Ad-lib hold" : "Listening"
+            }
+
+        case .recovering:
+            if isPresenting {
+                statusMessage = "Reconnecting…"
             }
 
         case .permissionDenied:

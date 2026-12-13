@@ -12,11 +12,21 @@ enum SpeechEngineStatus: Equatable {
     case starting
     case listening
     case rollingOver
+    /// A transient recognition failure is being retried with backoff.
+    case recovering(String)
     case stopped
     case error(String)
 
     var isListening: Bool {
-        self == .listening || self == .rollingOver
+        switch self {
+        case .listening, .rollingOver, .recovering: return true
+        default: return false
+        }
+    }
+
+    var isRecovering: Bool {
+        if case .recovering = self { return true }
+        return false
     }
 
     var displayName: String {
@@ -28,6 +38,7 @@ enum SpeechEngineStatus: Equatable {
         case .starting: return "Starting…"
         case .listening: return "Listening"
         case .rollingOver: return "Listening"
+        case .recovering(let message): return message
         case .stopped: return "Stopped"
         case .error(let message): return message
         }
@@ -67,6 +78,9 @@ final class OfflineSpeechEngine: ObservableObject {
     private var isRunning = false
     private var isRollingOver = false
     private var restartAttempts = 0
+    /// Incremented by every start and stop so a slow permission prompt or
+    /// audio start cannot resurrect a session that was already cancelled.
+    private var startGeneration = 0
 
     private var rolloverMonitor: Task<Void, Never>?
     private var handoffTask: Task<Void, Never>?
@@ -92,9 +106,18 @@ final class OfflineSpeechEngine: ObservableObject {
         planner.policy.minimumAgeForSilenceRollover = max(20, settings.sessionRolloverSeconds - 10)
         capture.setPreferredInputDevice(uid: settings.inputDeviceUID)
 
-        if settings.speechLocaleIdentifier != localeIdentifier {
-            Task { await self.setLocale(settings.speechLocaleIdentifier) }
+        let newIdentifier = settings.speechLocaleIdentifier
+        guard newIdentifier != localeIdentifier else { return }
+
+        // Locale changes are coordinated by AppState: it restarts the active
+        // mode after this call when a presentation is running. Do not spawn an
+        // untracked task that could race the presentation lifecycle.
+        if isRunning {
+            stop()
         }
+        localeIdentifier = newIdentifier
+        locale = Locale(identifier: newIdentifier)
+        refreshOnDeviceAvailability()
     }
 
     func refreshOnDeviceAvailability() {
@@ -107,12 +130,17 @@ final class OfflineSpeechEngine: ObservableObject {
     func start() async {
         guard !isRunning else { return }
 
+        startGeneration &+= 1
+        let generation = startGeneration
+
         status = .requestingPermission
         guard await requestSpeechPermission() else {
+            guard generation == startGeneration else { return }
             lastError = "Speech recognition permission was denied."
             status = .permissionDenied
             return
         }
+        guard !Task.isCancelled, generation == startGeneration else { return }
 
         guard let recognizer = SFSpeechRecognizer(locale: locale) else {
             let message = "Speech recognition is unavailable for \(localeIdentifier)."
@@ -175,14 +203,32 @@ final class OfflineSpeechEngine: ObservableObject {
         do {
             try await capture.start()
         } catch {
+            guard generation == startGeneration else { return }
             session.request.endAudio()
             session.task.cancel()
             sessionBox.clear()
             capture.bufferHandler = nil
+            capture.failureHandler = nil
             currentSession = nil
             isRunning = false
             lastError = error.localizedDescription
             status = .error(error.localizedDescription)
+            return
+        }
+
+        // stop() or a newer start() may have run while the microphone was
+        // starting. Only the current generation may publish a listening state.
+        guard !Task.isCancelled, generation == startGeneration, isRunning else {
+            if generation == startGeneration {
+                capture.bufferHandler = nil
+                capture.failureHandler = nil
+                capture.stop()
+                session.request.endAudio()
+                session.task.cancel()
+                sessionBox.clear()
+                currentSession = nil
+                isRunning = false
+            }
             return
         }
 
@@ -191,6 +237,7 @@ final class OfflineSpeechEngine: ObservableObject {
     }
 
     func stop() {
+        startGeneration &+= 1
         isRunning = false
         isRollingOver = false
         rolloverMonitor?.cancel()
@@ -207,6 +254,7 @@ final class OfflineSpeechEngine: ObservableObject {
         currentSession = nil
 
         capture.bufferHandler = nil
+        capture.failureHandler = nil
         capture.stop()
         status = .stopped
     }
@@ -319,10 +367,11 @@ final class OfflineSpeechEngine: ObservableObject {
             assembler.updateCurrent(result.bestTranscription.formattedString)
             publishTranscript()
 
-            if status == .rollingOver {
+            if status == .rollingOver || status.isRecovering {
                 status = .listening
             }
             restartAttempts = 0
+            lastError = nil
 
             if result.isFinal {
                 performRollover()
@@ -441,12 +490,15 @@ final class OfflineSpeechEngine: ObservableObject {
         let nsError = error as NSError
         let benignCodes = [203, 216, 1101, 1110]
         if nsError.domain == "kAFAssistantErrorDomain", benignCodes.contains(nsError.code) {
+            status = .recovering("Reconnecting speech recognition…")
             scheduleRestart()
             return
         }
 
+        // Publish a recoverable state so the retry backoff actually runs.
+        // Only an exhausted retry budget escalates to `.error`.
         lastError = error.localizedDescription
-        status = .error(error.localizedDescription)
+        status = .recovering(error.localizedDescription)
         scheduleRestart()
     }
 
