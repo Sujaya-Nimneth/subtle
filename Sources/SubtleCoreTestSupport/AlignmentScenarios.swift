@@ -279,6 +279,34 @@ public enum AlignmentScenarios {
         try expect(!update.didJump, "punctuation-only revisions must not jump")
     }
 
+    public static func deepRevisionDoesNotReplayTranscript() throws {
+        let scriptWords = (1...30).map { "token\($0)" }
+        let configuration = AlignmentConfiguration(lookbehind: 0)
+        let engine = makeEngine(
+            scriptWords.joined(separator: " "),
+            configuration: configuration
+        )
+
+        var transcriptWords = Array(scriptWords.prefix(20))
+        var update = engine.feedTranscript(transcriptWords.joined(separator: " "))
+        try expectEqual(update.cursorIndex, 20)
+
+        // Revise an early, already-read word and append five off-script
+        // words. Only the appended words may be processed; replaying the
+        // revised middle would accumulate a long miss streak.
+        transcriptWords[2] = "revision"
+        transcriptWords += ["extra", "banana", "orange", "purple", "silver"]
+        update = engine.feedTranscript(transcriptWords.joined(separator: " "))
+
+        try expectEqual(update.cursorIndex, 20, "revised middle must not move the cursor")
+        try expectEqual(update.consecutiveMisses, 5, "only appended words should be processed")
+        try expectEqual(
+            update.state,
+            .listening,
+            "replaying the revised tail would trigger a false hold"
+        )
+    }
+
     // MARK: - Manual control and edge cases
 
     public static func synchronizeTranscriptSkipsOldSpeech() throws {

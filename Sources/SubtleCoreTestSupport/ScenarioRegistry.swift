@@ -86,6 +86,7 @@ public enum ScenarioRegistry {
         VerificationScenario(name: "Alignment/emptyTranscript", run: AlignmentScenarios.emptyTranscriptStartsAFreshSession),
         VerificationScenario(name: "Alignment/revisions", run: AlignmentScenarios.revisionsDoNotDoubleAdvance),
         VerificationScenario(name: "Alignment/punctuationRevisions", run: AlignmentScenarios.punctuationRevisionsDoNotReplay),
+        VerificationScenario(name: "Alignment/deepRevisionGuard", run: AlignmentScenarios.deepRevisionDoesNotReplayTranscript),
         VerificationScenario(name: "Alignment/transcriptSync", run: AlignmentScenarios.synchronizeTranscriptSkipsOldSpeech),
         VerificationScenario(name: "Alignment/resetAndNudge", run: AlignmentScenarios.resetsAndNudges),
         VerificationScenario(name: "Alignment/emptyScript", run: AlignmentScenarios.handlesEmptyScript),
