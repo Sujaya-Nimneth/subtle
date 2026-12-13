@@ -473,6 +473,7 @@ final class AppState: ObservableObject {
             .trimmingCharacters(in: .whitespacesAndNewlines),
             !text.isEmpty
         else {
+            NSSound.beep()
             statusMessage = "Clipboard is empty"
             return
         }

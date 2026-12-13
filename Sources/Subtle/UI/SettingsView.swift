@@ -92,9 +92,38 @@ private struct AppearanceSettingsView: View {
 
 // MARK: - Behavior
 
+/// Tracks connected displays and refreshes when monitors are plugged in or
+/// removed. `@StateObject` keeps the observer alive with the view.
+@MainActor
+private final class DisplayListModel: ObservableObject {
+
+    @Published var screens = ScreenGeometry.snapshots()
+
+    private var observer: NSObjectProtocol?
+
+    init() {
+        observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.screens = ScreenGeometry.snapshots()
+            }
+        }
+    }
+
+    deinit {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+}
+
 private struct BehaviorSettingsView: View {
 
     @ObservedObject var store: AppSettingsStore
+    @StateObject private var displays = DisplayListModel()
 
     var body: some View {
         Form {
@@ -142,7 +171,7 @@ private struct BehaviorSettingsView: View {
                 Picker("Target display", selection: $store.settings.targetDisplayID) {
                     Text("Automatic (notch display)").tag(UInt32?.none)
 
-                    ForEach(ScreenGeometry.snapshots()) { screen in
+                    ForEach(displays.screens) { screen in
                         Text(screen.name + (screen.hasNotch ? " — Notch" : ""))
                             .tag(Optional(screen.id))
                     }
@@ -155,12 +184,20 @@ private struct BehaviorSettingsView: View {
 
 // MARK: - Audio
 
+@MainActor
+private final class AudioTestModel: ObservableObject {
+    @Published var isTestingMicrophone = false
+    @Published var error: String?
+}
+
 private struct AudioSettingsView: View {
 
     @ObservedObject var appState: AppState
     @ObservedObject var store: AppSettingsStore
     @ObservedObject var permissions: PermissionsManager
     @ObservedObject var capture: AudioCaptureManager
+
+    @StateObject private var testModel = AudioTestModel()
 
     var body: some View {
         Form {
@@ -181,6 +218,18 @@ private struct AudioSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(width: 48, alignment: .trailing)
+
+                    Button(testModel.isTestingMicrophone ? "Stop Test" : "Test") {
+                        toggleMicrophoneTest()
+                    }
+                    .controlSize(.small)
+                    .disabled(appState.isPresenting)
+                }
+
+                if let error = testModel.error {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
 
                 Text("The meter is live while listening. Input changes rebuild the audio tap automatically.")
@@ -240,6 +289,39 @@ private struct AudioSettingsView: View {
         .onAppear {
             appState.refreshAudioDevices()
             permissions.refresh()
+        }
+        .onDisappear {
+            guard testModel.isTestingMicrophone else { return }
+            testModel.isTestingMicrophone = false
+            if !appState.isPresenting {
+                capture.stop()
+            }
+        }
+        .onChange(of: appState.isPresenting) { _, presenting in
+            // A presentation owns the microphone once it starts.
+            if presenting, testModel.isTestingMicrophone {
+                testModel.isTestingMicrophone = false
+            }
+        }
+    }
+
+    private func toggleMicrophoneTest() {
+        if testModel.isTestingMicrophone {
+            testModel.isTestingMicrophone = false
+            if !appState.isPresenting {
+                capture.stop()
+            }
+            return
+        }
+
+        testModel.error = nil
+        Task {
+            do {
+                try await capture.start()
+                testModel.isTestingMicrophone = true
+            } catch {
+                testModel.error = error.localizedDescription
+            }
         }
     }
 
@@ -306,11 +388,18 @@ private struct HotkeySettingsView: View {
 
 // MARK: - Advanced
 
+@MainActor
+private final class ResetSettingsModel: ObservableObject {
+    @Published var showResetConfirmation = false
+}
+
 private struct AdvancedSettingsView: View {
 
     @ObservedObject var appState: AppState
     @ObservedObject var store: AppSettingsStore
     @ObservedObject var permissions: PermissionsManager
+
+    @StateObject private var resetModel = ResetSettingsModel()
 
     var body: some View {
         Form {
@@ -329,7 +418,7 @@ private struct AdvancedSettingsView: View {
                 )
                 LabeledContent("Microphone", value: permissions.snapshot.microphone.displayName)
                 LabeledContent("Speech recognition", value: permissions.snapshot.speechRecognition.displayName)
-                LabeledContent("Version", value: SubtleCore.version)
+                LabeledContent("Version", value: versionText)
             }
 
             Section("Maintenance") {
@@ -337,7 +426,7 @@ private struct AdvancedSettingsView: View {
                     appState.showOnboarding()
                 }
                 Button("Reset all settings", role: .destructive) {
-                    store.resetToDefaults()
+                    resetModel.showResetConfirmation = true
                 }
             }
         }
@@ -345,6 +434,27 @@ private struct AdvancedSettingsView: View {
         .onAppear {
             permissions.refresh()
         }
+        .confirmationDialog(
+            "Reset all settings?",
+            isPresented: $resetModel.showResetConfirmation
+        ) {
+            Button("Reset All Settings", role: .destructive) {
+                store.resetToDefaults()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Appearance, behavior, audio, and shortcut preferences return to their defaults. Your scripts are kept.")
+        }
+    }
+
+    private var versionText: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+            ?? SubtleCore.version
+        guard let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
+              !build.isEmpty,
+              build != short
+        else { return short }
+        return "\(short) (\(build))"
     }
 }
 
