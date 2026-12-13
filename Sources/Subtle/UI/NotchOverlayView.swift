@@ -54,17 +54,23 @@ struct NotchOverlayView: View {
     // MARK: - Content
 
     private func content(width: CGFloat, height: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 18)
-                .padding(.top, (controller.layout?.contentTopInset ?? 32) + 6)
-                .padding(.bottom, 6)
-                .opacity(controlsVisible ? 1 : 0.15)
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                header
+                    .padding(.horizontal, 18)
+                    .padding(.top, (controller.layout?.contentTopInset ?? 32) + 6)
+                    .padding(.bottom, 6)
 
-            scriptArea
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 10)
+                scriptArea
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 12)
+            }
+            .frame(width: width, height: height, alignment: .top)
+
+            progressBar
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
         }
         .frame(width: width, height: height, alignment: .top)
         .transition(.opacity)
@@ -72,6 +78,8 @@ struct NotchOverlayView: View {
 
     private var header: some View {
         HStack(spacing: 9) {
+            // The status dot stays visible when click-through fades the
+            // controls, so the presentation state is always readable.
             StatusDot(color: statusColor)
 
             Text(appState.statusMessage)
@@ -82,29 +90,50 @@ struct NotchOverlayView: View {
 
             Spacer(minLength: 8)
 
-            controlButton(
-                appState.isPresenting ? "pause.fill" : "play.fill",
-                help: appState.isPresenting ? "Pause listening" : "Start listening"
-            ) {
-                appState.togglePresentation()
-            }
+            HStack(spacing: 9) {
+                controlButton(
+                    appState.isPresenting ? "pause.fill" : "play.fill",
+                    help: appState.isPresenting ? "Pause listening" : "Start listening"
+                ) {
+                    appState.togglePresentation()
+                }
 
-            controlButton("arrow.counterclockwise", help: "Reset to top") {
-                appState.resetToTop()
-            }
+                controlButton("arrow.counterclockwise", help: "Reset to top") {
+                    appState.resetToTop()
+                }
 
-            controlButton(modeSymbol, help: "Mode: \(settings.mode.displayName)") {
-                appState.cycleMode()
-            }
+                controlButton(modeSymbol, help: "Mode: \(settings.mode.displayName)") {
+                    appState.cycleMode()
+                }
 
-            controlButton("gearshape", help: "Settings") {
-                appState.showSettings()
-            }
+                controlButton("gearshape", help: "Settings") {
+                    appState.showSettings()
+                }
 
-            controlButton("xmark", help: "Hide teleprompter") {
-                appState.hideOverlay()
+                controlButton("xmark", help: "Hide teleprompter") {
+                    appState.hideOverlay()
+                }
+            }
+            .opacity(controlsVisible ? 1 : 0.15)
+        }
+    }
+
+    private var progressBar: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.08))
+
+                Capsule()
+                    .fill(Color.accentColor.opacity(0.7))
+                    .frame(
+                        width: max(0, min(1, appState.progress)) * proxy.size.width
+                    )
             }
         }
+        .frame(height: 2)
+        .allowsHitTesting(false)
+        .animation(.linear(duration: 0.15), value: appState.progress)
     }
 
     private func controlButton(
@@ -140,7 +169,13 @@ struct NotchOverlayView: View {
                         smoothness: settings.scrollSmoothness,
                         focalLineFraction: settings.focalLineFraction,
                         availableWidth: geometry.size.width,
-                        availableHeight: geometry.size.height
+                        availableHeight: geometry.size.height,
+                        onTokenTap: settings.clickThrough ? nil : { index in
+                            appState.jumpToToken(at: index)
+                        },
+                        onScrollNudge: { steps in
+                            appState.handleScrollNudge(steps)
+                        }
                     )
                     .scaleEffect(
                         x: settings.mirrorMode ? -1 : 1,
