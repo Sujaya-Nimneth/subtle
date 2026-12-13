@@ -58,5 +58,15 @@ jobs:
               /tmp/sandboxed-entitlements.plist | grep -qx true
           /usr/libexec/PlistBuddy -c "Print :com.apple.security.device.audio-input" \
               /tmp/sandboxed-entitlements.plist | grep -qx true
+          /usr/libexec/PlistBuddy -c "Print :com.apple.security.files.user-selected.read-only" \
+              /tmp/sandboxed-entitlements.plist | grep -qx true
           /usr/libexec/PlistBuddy -c "Print :com.apple.security.network.client" \
               /tmp/sandboxed-entitlements.plist | grep -qx false
+
+      - name: Build and verify universal app bundle
+        run: |
+          Scripts/build-app.sh release --universal --no-sandbox
+          ARCHS="$(lipo -archs build/Subtle.app/Contents/MacOS/Subtle)"
+          echo "architectures: $ARCHS"
+          [[ "$ARCHS" == *arm64* ]]
+          [[ "$ARCHS" == *x86_64* ]]
