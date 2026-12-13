@@ -128,20 +128,35 @@ public enum CueParser {
 
     private static func commentRange(in line: String, lineStart: Int) -> NSRange? {
         let nsLine = line as NSString
-        let fullRange = NSRange(location: 0, length: nsLine.length)
-        let tokenRange = nsLine.range(of: "//", options: [], range: fullRange)
-        guard tokenRange.location != NSNotFound else { return nil }
+        var searchLocation = 0
 
-        // Do not treat URL schemes ("https://…") as comments.
-        if tokenRange.location > 0 {
-            let previous = nsLine.substring(with: NSRange(location: tokenRange.location - 1, length: 1))
-            if previous == ":" { return nil }
+        while searchLocation < nsLine.length {
+            let searchRange = NSRange(
+                location: searchLocation,
+                length: nsLine.length - searchLocation
+            )
+            let tokenRange = nsLine.range(of: "//", options: [], range: searchRange)
+            guard tokenRange.location != NSNotFound else { return nil }
+
+            // Do not treat URL schemes ("https://…") as comments. Keep
+            // scanning so a real comment later on the same line is still
+            // recognized after a URL.
+            let isURLScheme = tokenRange.location > 0
+                && nsLine.substring(
+                    with: NSRange(location: tokenRange.location - 1, length: 1)
+                ) == ":"
+
+            if !isURLScheme {
+                return NSRange(
+                    location: lineStart + tokenRange.location,
+                    length: nsLine.length - tokenRange.location
+                )
+            }
+
+            searchLocation = NSMaxRange(tokenRange)
         }
 
-        return NSRange(
-            location: lineStart + tokenRange.location,
-            length: nsLine.length - tokenRange.location
-        )
+        return nil
     }
 
     private static func bracketRanges(in line: String, lineStart: Int) -> [NSRange] {

@@ -99,6 +99,16 @@ final class ScriptAlignmentXCTests: XCTestCase {
         try AlignmentScenarios.skipsNonSpokenCues()
     }
 
+    // Transcript tokenization
+
+    func testTokenizesTranscriptsLikeScripts() throws {
+        try AlignmentScenarios.tokenizesTranscriptsLikeScripts()
+    }
+
+    func testKeepsMeridiemTimesTogetherInTranscripts() throws {
+        try AlignmentScenarios.keepsMeridiemTimesTogetherInTranscripts()
+    }
+
     // Session rollover
 
     func testPreservesCursorAcrossRecognitionRollover() throws {
@@ -111,6 +121,14 @@ final class ScriptAlignmentXCTests: XCTestCase {
 
     func testRevisionsDoNotDoubleAdvance() throws {
         try AlignmentScenarios.revisionsDoNotDoubleAdvance()
+    }
+
+    func testPunctuationRevisionsDoNotReplay() throws {
+        try AlignmentScenarios.punctuationRevisionsDoNotReplay()
+    }
+
+    func testDeepRevisionDoesNotReplayTranscript() throws {
+        try AlignmentScenarios.deepRevisionDoesNotReplayTranscript()
     }
 
     // Manual control and edge cases

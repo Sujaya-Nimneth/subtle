@@ -46,6 +46,10 @@ final class ScriptTokenizerXCTests: XCTestCase {
         try TokenizerScenarios.doesNotTreatURLsAsComments()
     }
 
+    func testRecognizesCommentsAfterURLs() throws {
+        try TokenizerScenarios.recognizesCommentsAfterURLs()
+    }
+
     func testExcludesMarkdownHeaders() throws {
         try TokenizerScenarios.excludesMarkdownHeaders()
     }
@@ -84,6 +88,10 @@ final class ScriptTokenizerXCTests: XCTestCase {
 
     func testExpandsAbbreviations() throws {
         try TokenizerScenarios.expandsAbbreviations()
+    }
+
+    func testReusesNumberFormatterAcrossCalls() throws {
+        try TokenizerScenarios.reusesNumberFormatterAcrossCalls()
     }
 
     func testTracksParagraphs() throws {
