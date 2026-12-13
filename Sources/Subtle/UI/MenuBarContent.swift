@@ -1,13 +1,20 @@
 import AppKit
 import SwiftUI
+import SubtleCore
 
 struct MenuBarContent: View {
 
     @ObservedObject var appState: AppState
+    @ObservedObject private var store: ScriptStore
+
+    init(appState: AppState) {
+        _appState = ObservedObject(wrappedValue: appState)
+        _store = ObservedObject(wrappedValue: appState.scriptStore)
+    }
 
     var body: some View {
         Group {
-            Button(appState.isOverlayVisible ? "Hide Teleprompter" : "Show Teleprompter") {
+            Button(appState.isOverlayExpanded ? "Hide Teleprompter" : "Show Teleprompter") {
                 appState.toggleOverlay()
             }
 
@@ -18,11 +25,32 @@ struct MenuBarContent: View {
             Button("Paste & Present from Clipboard") {
                 appState.pasteAndPresent()
             }
+            .disabled(!clipboardHasText)
 
             Divider()
 
-            Button("Open Script Library…") {
-                appState.showEditor()
+            Menu("Script: \(appState.currentScriptTitle)") {
+                ForEach(store.scripts) { script in
+                    Button {
+                        appState.selectScript(script.id)
+                    } label: {
+                        if script.id == store.selectedScriptID {
+                            Label(script.displayTitle, systemImage: "checkmark")
+                        } else {
+                            Text(script.displayTitle)
+                        }
+                    }
+                }
+
+                if store.scripts.isEmpty {
+                    Text("No scripts")
+                }
+
+                Divider()
+
+                Button("Open Script Library…") {
+                    appState.showEditor()
+                }
             }
 
             Menu("Microphone") {
@@ -67,5 +95,14 @@ struct MenuBarContent: View {
         .onAppear {
             appState.refreshAudioDevices()
         }
+    }
+
+    /// Read when the menu opens so the paste action reflects the current
+    /// clipboard and visibly disables when there is nothing to present.
+    private var clipboardHasText: Bool {
+        guard let text = NSPasteboard.general.string(forType: .string) else {
+            return false
+        }
+        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
