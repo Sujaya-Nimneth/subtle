@@ -35,7 +35,7 @@ outgoing network connections is explicitly disabled.
 - Swift 6.0+ toolchain (Xcode 16+ or the Swift 6 Command Line Tools)
 - Xcode 16+ (optional for building with the script; required for XCTest and the
   included `.xcodeproj`). The Command Line Tools alone are enough to build the
-  package and run the 97-check verification suite.
+  package and run the 105-check verification suite.
 
 ## Build & Run (SwiftPM)
 
@@ -59,6 +59,17 @@ Scripts/build-app.sh debug --no-sandbox
 SANDBOX=0 Scripts/build-app.sh debug
 ```
 
+Build a Universal Binary (Apple Silicon + Intel) and/or sign with a distribution
+identity:
+
+```bash
+Scripts/build-app.sh release --universal
+Scripts/build-app.sh release --universal --sign "Developer ID Application: …"
+```
+
+A non-ad-hoc identity automatically enables the hardened runtime and a secure
+timestamp. Ad-hoc signing remains the default for local builds.
+
 ## Testing
 
 Subtle uses two runners over one shared set of behavioral scenarios:
@@ -66,7 +77,7 @@ Subtle uses two runners over one shared set of behavioral scenarios:
 | Command | Framework | When it runs |
 | --- | --- | --- |
 | `Scripts/test.sh` | none (framework-free) | always — the default local gate |
-| `swift run SubtleVerification` | none | when you want the 97 checks alone |
+| `swift run SubtleVerification` | none | when you want the 105 checks alone |
 | `swift test` | XCTest | Xcode 16+ (and the manual CI workflow) |
 
 The Command Line Tools ship XCTest only as a runtime, not as a Swift module, so the
@@ -107,11 +118,13 @@ Sources/
 │   │   └── ScriptAlignmentEngine.swift Sliding-window cursor alignment
 │   ├── Audio/
 │   │   ├── VADDetector.swift           RMS voice activity detection
+│   │   ├── PCMLevel.swift              Float/int PCM level normalization
 │   │   ├── TranscriptAssembler.swift   Overlap-safe session merging
 │   │   ├── SpeechSessionPlanner.swift  45–50s rollover policy
 │   │   └── AutoAdvanceAccumulator.swift WPM → whole-word advances
 │   ├── Models/
 │   │   ├── Script.swift                Script document + statistics
+│   │   ├── ScriptStatistics.swift      Cached word counts and durations
 │   │   ├── ScriptLibrary.swift         Atomic JSON library + recovery
 │   │   ├── ScriptStore.swift           Observable wrapper with autosave
 │   │   ├── AppSettings.swift           Forgiving Codable preferences
@@ -123,7 +136,7 @@ Sources/
 ├── SubtleCoreTestSupport/      Shared behavioral scenarios (no test framework)
 ├── SubtleVerification/         Framework-free local test runner
 ├── Subtle/                     AppKit + SwiftUI application
-│   ├── App/                    Entry point, app state, activity assertions
+│   ├── App/                    Entry point, app state, window lifecycle
 │   ├── Windowing/              ScreenGeometry, NotchPanel, window controller
 │   ├── Audio/                  Device observer, capture, on-device speech
 │   ├── Hotkeys/                Carbon global hotkeys + recorder UI
