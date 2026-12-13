@@ -419,7 +419,11 @@ public final class ScriptAlignmentEngine {
             .split(whereSeparator: { $0.isWhitespace })
             .map { substring in
                 let raw = String(substring)
-                return TranscriptWord(raw: raw, key: TextNormalizer.folded(raw))
+                // Compare letters and digits only. SFSpeechRecognizer
+                // retroactively adds punctuation and capitalization to words
+                // it already reported; keying on punctuation would collapse
+                // the common prefix and replay the whole session.
+                return TranscriptWord(raw: raw, key: TextNormalizer.normalizeWord(raw))
             }
     }
 
