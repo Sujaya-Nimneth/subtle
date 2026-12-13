@@ -59,6 +59,13 @@ struct OnboardingView: View {
         .onDisappear {
             stopMicrophoneTest()
         }
+        .onChange(of: appState.isPresenting) { _, isPresenting in
+            // A presentation started by hotkey owns the microphone now. Drop
+            // the test state without stopping the capture it depends on.
+            if isPresenting, model.isTestingMicrophone {
+                model.isTestingMicrophone = false
+            }
+        }
     }
 
     // MARK: - Header and footer
@@ -238,8 +245,11 @@ struct OnboardingView: View {
 
     private func stopMicrophoneTest() {
         guard model.isTestingMicrophone else { return }
-        capture.stop()
         model.isTestingMicrophone = false
+
+        // Never tear down audio that an active presentation is using.
+        guard !appState.isPresenting else { return }
+        capture.stop()
     }
 
     private func stateColor(_ state: PermissionState) -> Color {
