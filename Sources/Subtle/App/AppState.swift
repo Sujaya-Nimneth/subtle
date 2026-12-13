@@ -41,11 +41,15 @@ final class AppState: ObservableObject {
     @Published private(set) var statusMessage = "Ready"
     @Published private(set) var isMicSilent = false
     @Published private(set) var isOverlayVisible = false
+    @Published private(set) var isOverlayExpanded = false
     @Published private(set) var availableInputDevices: [AudioInputDevice] = []
     @Published private(set) var hotkeyWarning: String?
 
     private var alignmentEngine: ScriptAlignmentEngine?
     private let activity = PresentationActivity()
+    /// Lightweight CoreAudio listener that keeps device menus current without
+    /// opening the microphone.
+    private let deviceObserver = AudioDeviceObserver()
     private var timedAdvanceTask: Task<Void, Never>?
     /// The in-flight mode startup. Cancelled whenever presentation stops,
     /// restarts, finishes, fails, or the app shuts down so a slow permission
@@ -100,6 +104,21 @@ final class AppState: ObservableObject {
             }
             .store(in: &cancellables)
 
+        overlayController.$isExpanded
+            .sink { [weak self] expanded in
+                Task { @MainActor in
+                    self?.isOverlayExpanded = expanded
+                }
+            }
+            .store(in: &cancellables)
+
+        deviceObserver.onChange = { [weak self] in
+            Task { @MainActor in
+                self?.refreshAudioDevices()
+            }
+        }
+        deviceObserver.start()
+
         wireHotkeys()
         wireSpeech()
         wireStores()
@@ -140,6 +159,7 @@ final class AppState: ObservableObject {
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
         }
+        deviceObserver.stop()
         // Flush the editor draft synchronously before the stores persist.
         NotificationCenter.default.post(name: .flushScriptEditorDraft, object: nil)
         saveNow()
@@ -214,9 +234,18 @@ final class AppState: ObservableObject {
         speechEngine.capture.$isMicSilent
             .sink { [weak self] silent in
                 Task { @MainActor in
-                    self?.isMicSilent = silent
-                    if silent, self?.isPresenting == true {
-                        self?.statusMessage = "Microphone is silent"
+                    guard let self else { return }
+                    self.isMicSilent = silent
+                    guard self.isPresenting else { return }
+
+                    if silent {
+                        self.statusMessage = "Microphone is silent"
+                    } else if self.statusMessage == "Microphone is silent" {
+                        // Speech resumed; restore the live status instead of
+                        // leaving the silence warning pinned in the header.
+                        self.statusMessage = self.alignmentState == .holding
+                            ? "Ad-lib hold"
+                            : "Listening"
                     }
                 }
             }
@@ -330,7 +359,7 @@ final class AppState: ObservableObject {
         isPresenting = true
         statusMessage = "Starting…"
         overlayController.isPinned = true
-        overlayController.show(expanded: true, animated: false)
+        overlayController.show(expanded: true, animated: true)
         activity.begin()
         autoAdvance.reset()
         lastTickTime = ProcessInfo.processInfo.systemUptime
@@ -375,6 +404,27 @@ final class AppState: ObservableObject {
     func nudge(by delta: Int) {
         alignmentEngine?.nudge(by: delta)
         syncCursorFromEngine()
+        if isPresenting, alignmentEngine?.isFinished == true {
+            finishPresentation()
+        }
+    }
+
+    /// Moves the cursor to a word tapped in the overlay.
+    func jumpToToken(at index: Int) {
+        guard let engine = alignmentEngine else { return }
+        engine.setCursor(to: index)
+        syncCursorFromEngine()
+        if isPresenting, engine.isFinished {
+            finishPresentation()
+        }
+    }
+
+    /// Mouse-wheel nudging applies while the user drives the scroll: Manual
+    /// mode or a paused presentation.
+    func handleScrollNudge(_ steps: Int) {
+        guard steps != 0 else { return }
+        guard !isPresenting || settings.mode == .manual else { return }
+        nudge(by: steps)
     }
 
     func cycleMode() {
@@ -382,24 +432,30 @@ final class AppState: ObservableObject {
         guard let index = modes.firstIndex(of: settings.mode) else { return }
         let next = modes[(index + 1) % modes.count]
         settingsStore.settings.mode = next
+        lastErrorMessage = nil
         statusMessage = next.displayName
     }
 
     func toggleOverlay() {
-        if overlayController.isVisible {
+        if !overlayController.isVisible {
+            showOverlay()
+        } else if overlayController.isExpanded {
             hideOverlay()
         } else {
-            showOverlay()
+            // Launch leaves the panel visible but collapsed inside the notch.
+            // The first hotkey press should reveal it, not hide it.
+            overlayController.show(expanded: true, animated: true)
         }
     }
 
     func showOverlay() {
-        overlayController.show(expanded: true, animated: false)
+        overlayController.show(expanded: true, animated: true)
     }
 
     func hideOverlay() {
         pausePresentation()
         overlayController.hide()
+        lastErrorMessage = nil
         statusMessage = "Ready"
     }
 
@@ -408,7 +464,7 @@ final class AppState: ObservableObject {
            script.id != lastLoadedScriptID || script.body != lastLoadedBody {
             loadScript(script, resetCursor: true)
         }
-        overlayController.show(expanded: true, animated: false)
+        overlayController.show(expanded: true, animated: true)
         startPresentation()
     }
 
@@ -430,7 +486,7 @@ final class AppState: ObservableObject {
         )
         scriptStore.select(script.id)
         loadScript(script, resetCursor: true)
-        overlayController.show(expanded: true, animated: false)
+        overlayController.show(expanded: true, animated: true)
         startPresentation()
     }
 
@@ -813,7 +869,7 @@ final class AppState: ObservableObject {
         settingsStore.saveNow()
         windowManager.closeOnboarding()
         permissions.refresh()
-        overlayController.show(expanded: true, animated: false)
+        overlayController.show(expanded: true, animated: true)
     }
 
     func refreshAudioDevices() {
@@ -855,7 +911,7 @@ final class AppState: ObservableObject {
     }
 
     var statusKind: PresentationStatusKind {
-        if lastErrorMessage != nil || isMicSilent {
+        if lastErrorMessage != nil || (isMicSilent && isPresenting) {
             return .error
         }
         if isPresenting {
@@ -868,9 +924,7 @@ final class AppState: ObservableObject {
         if statusMessage == "Complete" {
             return .complete
         }
-        if isOverlayVisible {
-            return .holding
-        }
+        // A visible-but-collapsed notch is idle, not holding.
         return .idle
     }
 
