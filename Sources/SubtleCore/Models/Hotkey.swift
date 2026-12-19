@@ -91,7 +91,7 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable, Equatable {
         }
     }
 
-    /// Defaults from the product specification (⌥⇧ + key).
+    /// Default global bindings (⌥⇧ + key).
     public var defaultHotkey: Hotkey {
         let modifiers: HotkeyModifiers = [.option, .shift]
         switch self {
