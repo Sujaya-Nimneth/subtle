@@ -3,6 +3,22 @@ import SubtleCore
 
 /// Behavioral scenarios for `ScriptAlignmentEngine` and `FuzzyMatcher`.
 public enum AlignmentScenarios {
+    public static func unicodeRevisions() throws {
+        let text = "🎤 Café [PAUSE] alpha bravo charlie delta"
+        let script = ScriptTokenizer().tokenize(text)
+        let range = script.tokens.first { $0.text == "cafe" }?.sourceRange
+        try expectEqual(range?.location, "🎤 ".utf16.count)
+        try expectEqual(range?.length, "Café".utf16.count)
+        let engine = ScriptAlignmentEngine(script: script)
+        var previous = 0
+        for words in ["café", "Cafe, alpha", "CAFÉ alpha bravo", "cafe alpha",
+                      "cafe alpha bravo charlie", "Café alpha bravo charlie delta"] {
+            let cursor = engine.feedTranscript(words).cursorIndex
+            try expect(cursor >= previous && cursor <= script.wordCount)
+            previous = cursor
+        }
+        try expect(engine.isFinished)
+    }
 
     public static func makeEngine(
         _ source: String,

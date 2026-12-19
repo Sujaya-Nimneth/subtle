@@ -29,8 +29,8 @@ public final class NotchWindowController: ObservableObject {
         }
     }
 
-    private let panel: NotchPanel
-    private let hoverPanel: HoverStripPanel
+    let panel: NotchPanel
+    let hoverPanel: HoverStripPanel
     private let container: HoverTrackingView
     private let hoverContainer: HoverTrackingView
     private let hostingView: NSHostingView<AnyView>
@@ -40,7 +40,10 @@ public final class NotchWindowController: ObservableObject {
     private var frameAnimationTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
-    public init(settings: AppSettings) {
+    private let orderFront: @MainActor (NSPanel) -> Void
+
+    public init(settings: AppSettings, orderFront: @escaping @MainActor (NSPanel) -> Void = { $0.orderFrontRegardless() }) {
+        self.orderFront = orderFront
         self.settings = settings
         self.panel = NotchPanel(contentRect: .zero)
         self.hoverPanel = HoverStripPanel()
@@ -108,9 +111,9 @@ public final class NotchWindowController: ObservableObject {
         guard layout != nil else { return }
 
         isVisible = true
-        panel.orderFrontRegardless()
+        orderFront(panel)
         if settings.clickThrough {
-            hoverPanel.orderFrontRegardless()
+            orderFront(hoverPanel)
         }
         setExpanded(expanded, animated: animated)
         applyClickThrough()
@@ -233,7 +236,7 @@ public final class NotchWindowController: ObservableObject {
 
     // MARK: - Hover
 
-    private func handlePointerEntered() {
+    func handlePointerEntered() {
         collapseTask?.cancel()
 
         if settings.clickThrough, isVisible {
@@ -289,7 +292,7 @@ public final class NotchWindowController: ObservableObject {
         }
 
         if settings.clickThrough {
-            hoverPanel.orderFrontRegardless()
+            orderFront(hoverPanel)
             // Pass clicks through until the top-edge strip reveals the controls.
             panel.ignoresMouseEvents = !controlsRevealed
         } else {

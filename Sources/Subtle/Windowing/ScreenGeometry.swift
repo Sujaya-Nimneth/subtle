@@ -33,29 +33,26 @@ enum ScreenGeometry {
     /// physical notch (the built-in MacBook screen), then the main screen.
     static func preferredScreen(targetDisplayID: UInt32?) -> NSScreen? {
         let screens = NSScreen.screens
-        guard !screens.isEmpty else { return nil }
+        let id = preferredID(in: screens.map(snapshot), target: targetDisplayID, main: NSScreen.main.map(displayID))
+        return screens.first { displayID(for: $0) == id }
+    }
 
-        if let targetDisplayID,
-           let match = screens.first(where: { displayID(for: $0) == targetDisplayID }) {
-            return match
-        }
+    static func preferredID(in screens: [ScreenSnapshot], target: UInt32?, main: UInt32?) -> UInt32? {
+        if let target, screens.contains(where: { $0.id == target }) { return target }
+        if let notched = screens.first(where: { $0.hasNotch }) { return notched.id }
+        if let main, screens.contains(where: { $0.id == main }) { return main }
+        return screens.first?.id
+    }
 
-        if let notched = screens.first(where: {
-            $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil
-        }) {
-            return notched
-        }
-
-        return NSScreen.main ?? screens.first
+    private static func snapshot(_ screen: NSScreen) -> ScreenSnapshot {
+        ScreenSnapshot(
+            id: displayID(for: screen),
+            name: screen.localizedName,
+            hasNotch: screen.auxiliaryTopLeftArea != nil && screen.auxiliaryTopRightArea != nil
+        )
     }
 
     static func snapshots() -> [ScreenSnapshot] {
-        NSScreen.screens.map { screen in
-            ScreenSnapshot(
-                id: displayID(for: screen),
-                name: screen.localizedName,
-                hasNotch: screen.auxiliaryTopLeftArea != nil && screen.auxiliaryTopRightArea != nil
-            )
-        }
+        NSScreen.screens.map(snapshot)
     }
 }

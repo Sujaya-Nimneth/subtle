@@ -24,6 +24,10 @@ final class HotkeyRecorderModel: ObservableObject {
 
     private var monitor: Any?
 
+    static func accepts(_ modifiers: HotkeyModifiers) -> Bool {
+        !modifiers.intersection([.command, .option, .control]).isEmpty
+    }
+
     func startRecording() {
         guard monitor == nil else { return }
         hotkeyManager?.suspend()
@@ -39,10 +43,7 @@ final class HotkeyRecorderModel: ObservableObject {
             }
 
             let modifiers = Self.modifiers(from: event.modifierFlags)
-            guard modifiers.contains(.command)
-                || modifiers.contains(.option)
-                || modifiers.contains(.control)
-            else {
+            guard Self.accepts(modifiers) else {
                 // Require a non-shift modifier; keep listening.
                 return nil
             }

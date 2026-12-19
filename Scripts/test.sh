@@ -10,15 +10,20 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-echo "==> Behavioral verification (framework-free)…"
-swift run --package-path "$ROOT" -c debug SubtleVerification
+cd "$ROOT"
+Scripts/check-repo.py
+swift build -Xswiftc -warnings-as-errors
+Scripts/check-app.sh
 
-if xcode-select -p 2>/dev/null | grep -q "Xcode"; then
+echo "==> Behavioral verification (framework-free)…"
+swift run --skip-build SubtleVerification
+
+if xcrun xcodebuild -version 2>/dev/null | grep -q "^Xcode "; then
     echo
     echo "==> XCTest suite…"
-    swift test --package-path "$ROOT"
+    swift test -Xswiftc -warnings-as-errors
 else
     echo
     echo "==> XCTest suite skipped: XCTest requires full Xcode."
-    echo "    The same scenarios already ran through SubtleVerification."
+    [[ "${REQUIRE_XCTEST:-0}" != 1 ]] || exit 1
 fi

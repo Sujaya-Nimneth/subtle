@@ -59,5 +59,13 @@ final class ModelsXCTests: XCTestCase {
     func testHotkeyCodableAndDisplay() throws {
         try ModelsScenarios.hotkeyCodableAndDisplay()
     }
+
+    func testLegacyAndSelection() throws {
+        try ModelsScenarios.legacyAndSelection()
+    }
+
+    func testMalformedSettings() throws {
+        try ModelsScenarios.malformedSettings()
+    }
 }
 #endif

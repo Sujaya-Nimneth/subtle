@@ -1,5 +1,4 @@
 import Foundation
-import SubtleCore
 
 /// One named behavioral check, runnable without any test framework.
 public struct VerificationScenario {
@@ -21,14 +20,10 @@ public struct VerificationScenario {
 public enum ScenarioRegistry {
     public static let all: [VerificationScenario] = [
         // Metadata
-        VerificationScenario(name: "Metadata/version") {
-            guard !SubtleCore.version.isEmpty else {
-                throw TestFailure(message: "version is empty", file: #filePath, line: #line)
-            }
-            guard SubtleCore.bundleIdentifier == "com.sujaya.subtle" else {
-                throw TestFailure(message: "unexpected bundle identifier", file: #filePath, line: #line)
-            }
-        },
+        VerificationScenario(name: "Metadata/version", run: ModelsScenarios.metadata),
+        VerificationScenario(name: "Models/legacyAndSelection", run: ModelsScenarios.legacyAndSelection),
+        VerificationScenario(name: "Models/malformedSettings", run: ModelsScenarios.malformedSettings),
+        VerificationScenario(name: "Alignment/unicodeRevisions", run: AlignmentScenarios.unicodeRevisions),
 
         // Tokenizer
         VerificationScenario(name: "Tokenizer/plainText", run: TokenizerScenarios.tokenizesPlainText),

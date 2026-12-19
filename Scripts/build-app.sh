@@ -82,7 +82,7 @@ esac
 APP_NAME="Subtle"
 APP="$ROOT/build/$APP_NAME.app"
 
-BUILD_ARGS=(-c "$CONFIG" --product "$APP_NAME" --package-path "$ROOT")
+BUILD_ARGS=(-c "$CONFIG" -Xswiftc -warnings-as-errors --product "$APP_NAME" --package-path "$ROOT")
 BUILD_LABEL="$CONFIG"
 if [[ "$UNIVERSAL" == "1" ]]; then
     BUILD_ARGS+=(--arch arm64 --arch x86_64)

@@ -29,7 +29,7 @@ final class AppState: ObservableObject {
     let windowManager: WindowManager
 
     private(set) lazy var hotkeys = GlobalHotkeyManager()
-    private(set) lazy var overlayController = NotchWindowController(settings: settingsStore.settings)
+    lazy var overlayController = NotchWindowController(settings: settingsStore.settings)
 
     @Published private(set) var settings: AppSettings
     @Published private(set) var tokenizedScript: TokenizedScript?
@@ -46,7 +46,7 @@ final class AppState: ObservableObject {
     @Published private(set) var hotkeyWarning: String?
 
     private var alignmentEngine: ScriptAlignmentEngine?
-    private let activity = PresentationActivity()
+    let activity = PresentationActivity()
     /// Lightweight CoreAudio listener that keeps device menus current without
     /// opening the microphone.
     private let deviceObserver = AudioDeviceObserver()
@@ -54,7 +54,7 @@ final class AppState: ObservableObject {
     /// The in-flight mode startup. Cancelled whenever presentation stops,
     /// restarts, finishes, fails, or the app shuts down so a slow permission
     /// prompt cannot resurrect audio after the user paused.
-    private var startTask: Task<Void, Never>?
+    private(set) var startTask: Task<Void, Never>?
     /// Distinguishes a cancelled startup from a newer one so a late-returning
     /// old task never tears down audio that its replacement just started.
     private var startGeneration = 0
@@ -71,14 +71,16 @@ final class AppState: ObservableObject {
     private var wakeObserver: NSObjectProtocol?
     private var activationObserver: NSObjectProtocol?
 
-    private init() {
-        let settingsStore = AppSettingsStore()
-        let scriptStore = ScriptStore()
+    private convenience init() {
+        self.init(settingsStore: AppSettingsStore(), scriptStore: ScriptStore())
+    }
+
+    init(settingsStore: AppSettingsStore, scriptStore: ScriptStore, speechEngine: OfflineSpeechEngine? = nil) {
 
         self.settingsStore = settingsStore
         self.scriptStore = scriptStore
         self.settings = settingsStore.settings
-        self.speechEngine = OfflineSpeechEngine(
+        self.speechEngine = speechEngine ?? OfflineSpeechEngine(
             localeIdentifier: settingsStore.settings.speechLocaleIdentifier
         )
         self.permissions = PermissionsManager(
@@ -172,7 +174,7 @@ final class AppState: ObservableObject {
 
     // MARK: - Wiring
 
-    private func wireHotkeys() {
+    func wireHotkeys() {
         hotkeys.onAction = { [weak self] action in
             Task { @MainActor in
                 self?.performHotkey(action)
@@ -204,14 +206,19 @@ final class AppState: ObservableObject {
 
     /// Two Subtle actions bound to the same chord would fight over one Carbon
     /// registration. Surface the conflict instead of silently losing a key.
-    private static func duplicateHotkeyWarning(for settings: AppSettings) -> String? {
-        var seen: [Hotkey: HotkeyAction] = [:]
+    static func duplicateHotkeyWarning(for settings: AppSettings) -> String? {
+        struct Chord: Hashable {
+            let key: UInt32
+            let modifiers: HotkeyModifiers
+        }
+        var seen: [Chord: HotkeyAction] = [:]
         for action in HotkeyAction.allCases {
             let hotkey = settings.hotkey(for: action)
-            if let existing = seen[hotkey] {
+            let chord = Chord(key: hotkey.keyCode, modifiers: hotkey.modifiers)
+            if let existing = seen[chord] {
                 return "\(action.displayName) and \(existing.displayName) both use \(hotkey.displayString)."
             }
-            seen[hotkey] = action
+            seen[chord] = action
         }
         return nil
     }
@@ -297,7 +304,7 @@ final class AppState: ObservableObject {
 
     // MARK: - Settings
 
-    private func applySettings(_ newSettings: AppSettings, initial: Bool) {
+    func applySettings(_ newSettings: AppSettings, initial: Bool) {
         let previous = settings
         settings = newSettings
 
@@ -330,7 +337,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func handleWake() {
+    func handleWake() {
         permissions.refresh()
         if isPresenting {
             restartActiveMode()
@@ -339,12 +346,12 @@ final class AppState: ObservableObject {
 
     // MARK: - Presentation control
 
+    var canPresent: Bool {
+        currentScript?.isEmpty == false && tokenizedScript?.isEmpty == false
+    }
+
     func startPresentation() {
-        guard let script = currentScript,
-              !script.isEmpty,
-              let tokenized = tokenizedScript,
-              !tokenized.isEmpty
-        else {
+        guard canPresent else {
             statusMessage = "Add a script to begin"
             windowManager.showEditor(appState: self)
             return
@@ -703,7 +710,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func handleSpeechStatus(_ status: SpeechEngineStatus) {
+    func handleSpeechStatus(_ status: SpeechEngineStatus) {
         switch status {
         case .listening, .rollingOver:
             lastErrorMessage = nil
@@ -790,7 +797,7 @@ final class AppState: ObservableObject {
         alignmentState = engine.state
     }
 
-    private func handleLibraryChange(_ library: ScriptLibrary) {
+    func handleLibraryChange(_ library: ScriptLibrary) {
         guard let selected = library.selectedScript else {
             if isPresenting {
                 pausePresentation()

@@ -152,5 +152,9 @@ final class ScriptAlignmentXCTests: XCTestCase {
     func testClampsManualCursor() throws {
         try AlignmentScenarios.clampsManualCursor()
     }
+
+    func testUnicodeRevisions() throws {
+        try AlignmentScenarios.unicodeRevisions()
+    }
 }
 #endif

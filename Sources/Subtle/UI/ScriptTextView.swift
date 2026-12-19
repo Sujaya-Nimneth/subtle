@@ -39,6 +39,15 @@ struct ScriptTextView: NSViewRepresentable {
     /// Called with a signed word delta for wheel/trackpad nudging.
     let onScrollNudge: ((Int) -> Void)?
 
+    static func focalOffset(height: CGFloat, fraction: CGFloat) -> CGFloat {
+        height * min(max(fraction, 0.1), 0.9)
+    }
+
+    static func contentHeight(textHeight: CGFloat, viewport: CGFloat, fraction: CGFloat) -> CGFloat {
+        let padding = viewport - focalOffset(height: viewport, fraction: fraction)
+        return max(textHeight + padding, viewport)
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
@@ -589,11 +598,9 @@ struct ScriptTextView: NSViewRepresentable {
             // Reserve space below the last line so the final words can scroll
             // all the way up to the reading focal line instead of stopping at
             // the bottom edge of the panel.
-            let clampedFocal = min(max(settings.focalLine, 0.1), 0.9)
-            let bottomPadding = settings.height * (1 - clampedFocal)
-            let contentHeight = max(
-                usedHeight + textView.textContainerInset.height * 2 + bottomPadding,
-                settings.height
+            let contentHeight = ScriptTextView.contentHeight(
+                textHeight: usedHeight + textView.textContainerInset.height * 2,
+                viewport: settings.height, fraction: settings.focalLine
             )
 
             if abs(textView.frame.width - width) > 0.5
@@ -635,7 +642,7 @@ struct ScriptTextView: NSViewRepresentable {
             rect.origin.y += textView.textContainerInset.height
 
             let visibleHeight = max(settings.height, 1)
-            let focal = visibleHeight * min(max(settings.focalLine, 0.1), 0.9)
+            let focal = ScriptTextView.focalOffset(height: visibleHeight, fraction: settings.focalLine)
             let maxOffset = max(0, textView.frame.height - visibleHeight)
             let target = min(max(0, rect.midY - focal), maxOffset)
 
