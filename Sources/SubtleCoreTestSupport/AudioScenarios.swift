@@ -192,6 +192,25 @@ public enum AudioScenarios {
         try expectEqual(assembler.fullTranscript, "")
     }
 
+    public static func extendedTranscript() throws {
+        // An hour at 130 WPM, with partial results and a repeated word at each handoff.
+        let words = (0..<7800).map { "token\($0)" }
+        var assembler = TranscriptAssembler(committedSegments: ["token0"])
+        var expected = "token0"
+        for start in stride(from: 0, to: 7800, by: 100) {
+            let segment = words[start...].prefix(101)
+            assembler.updateCurrent(segment.prefix(3).joined(separator: " "))
+            try expectEqual(assembler.fullTranscript, expected + " " + segment.dropFirst().prefix(2).joined(separator: " "))
+            assembler.appendFinal(segment.joined(separator: " "))
+            expected += " " + segment.dropFirst().joined(separator: " ")
+            try expectEqual(assembler.committedText, expected)
+        }
+        let restored = TranscriptAssembler(committedSegments: assembler.committedSegments)
+        try expectEqual(restored, assembler)
+        assembler.reset()
+        try expectEqual(assembler, TranscriptAssembler())
+    }
+
     // MARK: - Rollover planning
 
     public static func rolloverPlannerUsesAgeAndPauses() throws {

@@ -59,7 +59,8 @@ membership. Full Xcode enables XCTest in addition to the standalone checks.
 ## Engineering guides
 
 - [Build and verify](docs/BUILD_AND_VERIFY.md) covers signing, universal builds,
-  launch flags, troubleshooting and checks on real hardware.
+  launch flags and [live regression runs](docs/BUILD_AND_VERIFY.md#live-regression-runs)
+  for device changes, offline speech, full-screen slides and screen sharing.
 - [Architecture](docs/ARCHITECTURE.md) explains the presentation pipeline,
   concurrency boundaries and design decisions.
 

@@ -141,9 +141,7 @@ final class AudioCaptureManager: ObservableObject {
         }
 
         isRunning = true
-        lastSpeechUptime = now()
-        isMicSilent = false
-        vad.reset()
+        resetLevels()
     }
 
     func stop() {
@@ -156,6 +154,11 @@ final class AudioCaptureManager: ObservableObject {
         deviceObserver.stop()
 
         isRunning = false
+        resetLevels()
+    }
+
+    private func resetLevels() {
+        lastSpeechUptime = now()
         level = 0
         isSpeaking = false
         silenceDuration = 0
@@ -221,12 +224,14 @@ final class AudioCaptureManager: ObservableObject {
             output: inputNode.outputFormat(forBus: 0), fallback: inputNode.inputFormat(forBus: 0)
         )
 
+        let tapGeneration = generation
         let bufferHandler = self.bufferHandler
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             let rms = Self.rootMeanSquare(of: buffer)
             bufferHandler?(buffer)
             DispatchQueue.main.async { [weak self] in
-                self?.applyAudioLevel(rms)
+                guard let self, self.generation == tapGeneration else { return }
+                self.applyAudioLevel(rms)
             }
         }
         isTapInstalled = true
@@ -309,9 +314,12 @@ final class AudioCaptureManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled, let self, self.isRunning else { return }
 
+            // Discard queued levels and speech/silence history from the retired input.
+            self.generation &+= 1
             self.removeTap()
             self.engine.stop()
             self.engine.reset()
+            self.resetLevels()
 
             self.lastError = nil
             do {

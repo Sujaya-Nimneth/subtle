@@ -36,6 +36,10 @@ final class AudioXCTests: XCTestCase {
         try AudioScenarios.transcriptAssemblerClearsPendingTail()
     }
 
+    func testExtendedTranscript() throws {
+        try AudioScenarios.extendedTranscript()
+    }
+
     func testRolloverPlannerUsesAgeAndPauses() throws {
         try AudioScenarios.rolloverPlannerUsesAgeAndPauses()
     }

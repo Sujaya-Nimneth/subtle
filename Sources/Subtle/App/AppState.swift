@@ -223,7 +223,7 @@ final class AppState: ObservableObject {
         return nil
     }
 
-    private func wireSpeech() {
+    func wireSpeech() {
         speechEngine.transcriptHandler = { [weak self] transcript in
             Task { @MainActor in
                 self?.handleTranscript(transcript)

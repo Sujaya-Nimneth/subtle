@@ -3,7 +3,7 @@ import AVFoundation
 import Speech
 import SubtleCore
 
-private final class Recognizer: SpeechRecognizer {
+final class Recognizer: SpeechRecognizer {
     var supportsOnDeviceRecognition = true
     var isAvailable = true
     var callbacks: [@MainActor (String?, Bool, Error?) -> Void] = []
@@ -28,13 +28,20 @@ private final class NoBackup: FileManager, @unchecked Sendable {
 struct AppChecks {
     static func main() async throws {
         _ = NSApplication.shared
+        if CommandLine.arguments.dropFirst().first == "live" {
+            LiveChecks.launch(Array(CommandLine.arguments.dropFirst(2)))
+        }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try persistence(directory)
+        try await editingFailures(directory)
         try await audio()
         await speech()
+        await microphoneChanges(directory)
+        await longSpeech()
         overlay()
+        displayChanges()
         await presentation(directory)
         print("PASS app integration checks")
     }
