@@ -25,16 +25,20 @@ public struct TranscriptAssembler: Equatable, Sendable {
         pendingTail: String = ""
     ) {
         self.committedSegments = committedSegments
+        self.committedText = committedSegments.reduce("", Self.merge)
         self.currentSegment = currentSegment
         self.pendingTail = pendingTail
     }
 
-    public var committedText: String {
-        var result = ""
-        for segment in committedSegments {
-            result = Self.merge(result, segment)
-        }
-        return result
+    // A long presentation can have hundreds of completed requests. Merge
+    // each segment once instead of rebuilding the history on every partial.
+    public private(set) var committedText: String
+
+    private mutating func commit(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        committedSegments.append(trimmed)
+        committedText = Self.merge(committedText, trimmed)
     }
 
     public var fullTranscript: String {
@@ -52,10 +56,7 @@ public struct TranscriptAssembler: Equatable, Sendable {
     }
 
     public mutating func commitCurrent() {
-        let trimmed = currentSegment.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            committedSegments.append(trimmed)
-        }
+        commit(currentSegment)
         currentSegment = ""
     }
 
@@ -73,10 +74,7 @@ public struct TranscriptAssembler: Equatable, Sendable {
     /// Folds the retiring session's trailing text into the committed segments.
     /// Overlap with the new session's current segment is removed by `merge`.
     public mutating func commitPendingTail() {
-        let trimmed = pendingTail.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            committedSegments.append(trimmed)
-        }
+        commit(pendingTail)
         pendingTail = ""
     }
 
@@ -86,6 +84,7 @@ public struct TranscriptAssembler: Equatable, Sendable {
 
     public mutating func reset() {
         committedSegments = []
+        committedText = ""
         currentSegment = ""
         pendingTail = ""
     }
@@ -109,10 +108,10 @@ public struct TranscriptAssembler: Equatable, Sendable {
         var overlap = 0
 
         if maximumOverlap > 0 {
+            let suffix = existingWords.suffix(maximumOverlap).map(comparisonKey)
+            let prefix = newWords.prefix(maximumOverlap).map(comparisonKey)
             for length in stride(from: maximumOverlap, through: 1, by: -1) {
-                let existingSuffix = existingWords.suffix(length).map(comparisonKey)
-                let newPrefix = newWords.prefix(length).map(comparisonKey)
-                if existingSuffix == newPrefix {
+                if suffix.suffix(length).elementsEqual(prefix.prefix(length)) {
                     overlap = length
                     break
                 }

@@ -371,6 +371,7 @@ final class OfflineSpeechEngine: ObservableObject {
             if status == .rollingOver || status.isRecovering {
                 status = .listening
             }
+            restartTask?.cancel()
             restartAttempts = 0
             lastError = nil
 
@@ -418,6 +419,7 @@ final class OfflineSpeechEngine: ObservableObject {
 
     private func publishTranscript() {
         let fullTranscript = assembler.fullTranscript
+        guard fullTranscript != transcript else { return }
         transcript = fullTranscript
         transcriptHandler?(fullTranscript)
     }
@@ -427,6 +429,7 @@ final class OfflineSpeechEngine: ObservableObject {
     private func performRollover() {
         guard isRunning, let newSession = makeSession() else { return }
 
+        restartTask?.cancel()
         handoffTask?.cancel()
         isRollingOver = true
         status = .rollingOver
@@ -437,7 +440,7 @@ final class OfflineSpeechEngine: ObservableObject {
         assembler.commitCurrent()
         publishTranscript()
 
-        let sessionsToEnd = [previousSession, currentSession].compactMap { $0 }
+        let superseded = previousSession
         previousSession = currentSession
         currentSession = newSession
 
@@ -446,6 +449,10 @@ final class OfflineSpeechEngine: ObservableObject {
         } else {
             sessionBox.setRequests([newSession.request])
         }
+        // A second rollover can interrupt an overlap. The cancelled handoff
+        // can no longer retire the oldest request, now detached from the tap.
+        superseded?.request.endAudio()
+        superseded?.cancel()
         planner.beginSession(at: now())
 
         handoffTask = Task { [weak self, sleep] in
@@ -463,10 +470,8 @@ final class OfflineSpeechEngine: ObservableObject {
             self.assembler.commitPendingTail()
             self.publishTranscript()
 
-            for session in sessionsToEnd {
-                session.request.endAudio()
-                session.cancel()
-            }
+            self.previousSession?.request.endAudio()
+            self.previousSession?.cancel()
             self.previousSession = nil
             self.isRollingOver = false
 
