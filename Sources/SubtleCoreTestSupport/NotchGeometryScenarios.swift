@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 import SubtleCore
 
 /// Geometry scenarios for the notch overlay. Pure math — no display required.

@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 import SubtleCore
 
 /// Scenarios for scroll smoothing and timed auto-advance.

@@ -1,5 +1,3 @@
-import Foundation
-
 /// A framework-agnostic failure so scenarios can run under both Swift Testing
 /// (Command Line Tools) and XCTest (Xcode / CI).
 public struct TestFailure: Error, CustomStringConvertible {

@@ -1,4 +1,3 @@
-import Foundation
 import SubtleCore
 
 /// Behavioral scenarios for `ScriptAlignmentEngine` and `FuzzyMatcher`.

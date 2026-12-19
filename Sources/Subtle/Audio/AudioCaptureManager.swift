@@ -43,8 +43,6 @@ final class AudioCaptureManager: ObservableObject {
 
     /// Called on the audio thread with each captured buffer.
     var bufferHandler: ((AVAudioPCMBuffer) -> Void)?
-    /// Called on the main thread with RMS and VAD speaking state.
-    var levelHandler: ((Float, Bool) -> Void)?
     /// Called when the microphone cannot be rebuilt (for example, it was revoked).
     var failureHandler: ((String) -> Void)?
 
@@ -346,8 +344,6 @@ final class AudioCaptureManager: ObservableObject {
         } else if now() - lastSpeechUptime > 6 {
             isMicSilent = true
         }
-
-        levelHandler?(state.rms, state.isSpeaking)
     }
 
     private func refreshInputDeviceName() {

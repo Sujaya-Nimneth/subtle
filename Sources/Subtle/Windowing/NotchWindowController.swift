@@ -131,22 +131,6 @@ public final class NotchWindowController: ObservableObject {
         applyClickThrough()
     }
 
-    public func toggle() {
-        if isVisible {
-            hide()
-        } else {
-            show(expanded: true)
-        }
-    }
-
-    public func expand(animated: Bool = true) {
-        setExpanded(true, animated: animated)
-    }
-
-    public func collapse(animated: Bool = true) {
-        setExpanded(false, animated: animated)
-    }
-
     public func setExpanded(_ expanded: Bool, animated: Bool) {
         guard let layout else { return }
 

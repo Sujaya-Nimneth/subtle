@@ -906,14 +906,6 @@ final class AppState: ObservableObject {
 
     // MARK: - Derived state
 
-    var hasScript: Bool {
-        tokenizedScript?.isEmpty == false
-    }
-
-    var isError: Bool {
-        lastErrorMessage != nil
-    }
-
     var currentScriptTitle: String {
         currentScript?.displayTitle ?? "No script"
     }

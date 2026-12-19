@@ -47,21 +47,6 @@ enum SpeechEngineStatus: Equatable {
         if case .recovering = self { return true }
         return false
     }
-
-    var displayName: String {
-        switch self {
-        case .idle: return "Idle"
-        case .requestingPermission: return "Requesting permission…"
-        case .permissionDenied: return "Speech permission denied"
-        case .unavailable(let message): return message
-        case .starting: return "Starting…"
-        case .listening: return "Listening"
-        case .rollingOver: return "Listening"
-        case .recovering(let message): return message
-        case .stopped: return "Stopped"
-        case .error(let message): return message
-        }
-    }
 }
 
 /// On-device speech recognition with a 45–50 second session rollover.
@@ -290,20 +275,6 @@ final class OfflineSpeechEngine: ObservableObject {
         capture.failureHandler = nil
         capture.stop()
         status = .stopped
-    }
-
-    func setLocale(_ identifier: String) async {
-        guard identifier != localeIdentifier else { return }
-
-        let wasRunning = isRunning
-        stop()
-        localeIdentifier = identifier
-        locale = Locale(identifier: identifier)
-        refreshOnDeviceAvailability()
-
-        if wasRunning {
-            await start()
-        }
     }
 
     // MARK: - Permissions

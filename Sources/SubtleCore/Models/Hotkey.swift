@@ -1,5 +1,3 @@
-import Foundation
-
 /// Framework-independent modifier set. The application converts these bits to
 /// Carbon's `cmdKey` / `optionKey` / `controlKey` / `shiftKey` constants when
 /// registering global hotkeys.

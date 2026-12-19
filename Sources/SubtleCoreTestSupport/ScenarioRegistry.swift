@@ -1,5 +1,3 @@
-import Foundation
-
 /// One named behavioral check, runnable without any test framework.
 public struct VerificationScenario {
     public let name: String

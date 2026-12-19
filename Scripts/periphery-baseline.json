@@ -1,14 +1,8 @@
 {
   "v1": {
     "usrs": [
-      "import-SubtleCore-Sources/Subtle/UI/OnboardingView.swift:2:1",
-      "s:10SubtleCore21ScriptAlignmentEngineC14TranscriptWord33_71C91933D307BCED3BC6A82567206028LLV3rawSSvp",
-      "s:6Subtle18SpeechEngineStatusO11displayNameSSvp",
-      "s:6Subtle19OfflineSpeechEngineC9setLocaleyySSYaF",
       "s:6Subtle19PermissionsSnapshotV16localeIdentifierSSvp",
-      "s:6Subtle20PresentationActivityC8isActiveSbvp",
-      "s:6Subtle8AppStateC7isErrorSbvp",
-      "s:6Subtle8AppStateC9hasScriptSbvp"
+      "s:6Subtle20PresentationActivityC8isActiveSbvp"
     ]
   }
 }
