@@ -43,8 +43,6 @@ final class AudioCaptureManager: ObservableObject {
 
     /// Called on the audio thread with each captured buffer.
     var bufferHandler: ((AVAudioPCMBuffer) -> Void)?
-    /// Called on the main thread with RMS and VAD speaking state.
-    var levelHandler: ((Float, Bool) -> Void)?
     /// Called when the microphone cannot be rebuilt (for example, it was revoked).
     var failureHandler: ((String) -> Void)?
 
@@ -59,9 +57,22 @@ final class AudioCaptureManager: ObservableObject {
     /// manual date edits) must not fabricate or hide microphone silence.
     private var lastSpeechUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var observers: [NSObjectProtocol] = []
-    private var restartTask: Task<Void, Never>?
+    private(set) var restartTask: Task<Void, Never>?
 
-    init() {
+    struct Input {
+        let authorize: () async -> Bool
+        let start: () throws -> Void
+    }
+
+    private let input: Input?
+    private let now: () -> TimeInterval
+    private var generation = 0
+
+    init(input: Input? = nil, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.input = input
+        self.now = now
+        guard input == nil else { return }
+
         deviceObserver.onChange = { [weak self] in
             Task { @MainActor in
                 self?.handleInputDeviceChange()
@@ -109,14 +120,18 @@ final class AudioCaptureManager: ObservableObject {
     func start() async throws {
         guard !isRunning else { return }
 
-        guard await requestMicrophonePermission() else {
+        generation &+= 1
+        let attempt = generation
+        let granted = await requestMicrophonePermission()
+        guard !Task.isCancelled, generation == attempt else { throw CancellationError() }
+        guard granted else {
             throw AudioCaptureError.permissionDenied
         }
-        guard AudioDeviceObserver.defaultInputDevice() != nil else {
+        guard input != nil || AudioDeviceObserver.defaultInputDevice() != nil else {
             throw AudioCaptureError.noInputDevice
         }
 
-        deviceObserver.start()
+        if input == nil { deviceObserver.start() }
         lastError = nil
         do {
             try startEngine()
@@ -126,12 +141,13 @@ final class AudioCaptureManager: ObservableObject {
         }
 
         isRunning = true
-        lastSpeechUptime = ProcessInfo.processInfo.systemUptime
+        lastSpeechUptime = now()
         isMicSilent = false
         vad.reset()
     }
 
     func stop() {
+        generation &+= 1
         restartTask?.cancel()
         isRestarting = false
         removeTap()
@@ -150,6 +166,7 @@ final class AudioCaptureManager: ObservableObject {
     // MARK: - Permissions
 
     private func requestMicrophonePermission() async -> Bool {
+        if let input { return await input.authorize() }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             return true
@@ -166,7 +183,20 @@ final class AudioCaptureManager: ObservableObject {
 
     // MARK: - Engine lifecycle
 
+    static func validFormat(rate: Double, channels: UInt32) -> Bool {
+        rate.isFinite && rate > 0 && channels > 0
+    }
+
+    static func captureFormat(output: AVAudioFormat, fallback: @autoclosure () -> AVAudioFormat) throws -> AVAudioFormat {
+        let format = validFormat(rate: output.sampleRate, channels: output.channelCount) ? output : fallback()
+        guard validFormat(rate: format.sampleRate, channels: format.channelCount) else {
+            throw AudioCaptureError.invalidFormat
+        }
+        return format
+    }
+
     private func startEngine() throws {
+        if let input { return try input.start() }
         guard let inputDevice = AudioDeviceObserver.defaultInputDevice() else {
             throw AudioCaptureError.noInputDevice
         }
@@ -187,13 +217,9 @@ final class AudioCaptureManager: ObservableObject {
         }
 
         let inputNode = engine.inputNode
-        var format = inputNode.outputFormat(forBus: 0)
-        if format.sampleRate <= 0 || format.channelCount == 0 {
-            format = inputNode.inputFormat(forBus: 0)
-        }
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw AudioCaptureError.invalidFormat
-        }
+        let format = try Self.captureFormat(
+            output: inputNode.outputFormat(forBus: 0), fallback: inputNode.inputFormat(forBus: 0)
+        )
 
         let bufferHandler = self.bufferHandler
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
@@ -260,7 +286,7 @@ final class AudioCaptureManager: ObservableObject {
 
     // MARK: - Route changes
 
-    private func handleConfigurationChange() {
+    func handleConfigurationChange() {
         guard isRunning else { return }
         refreshInputDeviceName()
         scheduleRestart()
@@ -304,25 +330,24 @@ final class AudioCaptureManager: ObservableObject {
 
     // MARK: - Level and VAD
 
-    private func applyAudioLevel(_ rms: Float) {
+    func applyAudioLevel(_ rms: Float) {
         guard isRunning else { return }
 
-        let state = vad.process(rms: rms, at: ProcessInfo.processInfo.systemUptime)
+        let state = vad.process(rms: rms, at: now())
         level = state.displayLevel
         isSpeaking = state.isSpeaking
         silenceDuration = state.silenceDuration
 
         if state.isSpeaking {
-            lastSpeechUptime = ProcessInfo.processInfo.systemUptime
+            lastSpeechUptime = now()
             isMicSilent = false
-        } else if ProcessInfo.processInfo.systemUptime - lastSpeechUptime > 6 {
+        } else if now() - lastSpeechUptime > 6 {
             isMicSilent = true
         }
-
-        levelHandler?(state.rms, state.isSpeaking)
     }
 
     private func refreshInputDeviceName() {
+        guard input == nil else { return }
         if let uid = preferredInputDeviceUID,
            let device = AudioDeviceObserver.inputDevices().first(where: { $0.id == uid }) {
             inputDeviceName = device.name

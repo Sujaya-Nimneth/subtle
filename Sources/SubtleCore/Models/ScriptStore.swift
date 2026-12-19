@@ -14,13 +14,15 @@ public final class ScriptStore: ObservableObject {
 
     public let storageURL: URL
     private let fileManager: FileManager
+    private var loadFailed = false
     private var saveTask: Task<Void, Never>?
 
     public init(fileURL: URL? = nil, fileManager: FileManager = .default) {
         self.fileManager = fileManager
         let url = fileURL ?? ScriptLibrary.defaultStorageURL(fileManager: fileManager)
         self.storageURL = url
-        self.library = ScriptLibrary.load(from: url, fileManager: fileManager)
+        self.library = ScriptLibrary()
+        reload()
     }
 
     public var scripts: [Script] { library.scripts }
@@ -68,14 +70,21 @@ public final class ScriptStore: ObservableObject {
     }
 
     public func reload() {
-        library = ScriptLibrary.load(from: storageURL, fileManager: fileManager)
-        lastError = nil
+        do {
+            library = try ScriptLibrary.loadPreservingOriginal(from: storageURL, fileManager: fileManager)
+            loadFailed = false
+            lastError = nil
+        } catch {
+            loadFailed = true
+            lastError = "Unable to read or back up scripts. Saving disabled: \(error.localizedDescription)"
+        }
     }
 
     // MARK: - Saving
 
     public func saveNow() {
         saveTask?.cancel()
+        guard !loadFailed else { return }
         do {
             try library.save(to: storageURL, fileManager: fileManager)
             lastError = nil

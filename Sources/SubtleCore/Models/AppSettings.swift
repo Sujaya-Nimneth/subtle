@@ -155,13 +155,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let fallback = AppSettings.default
 
-        fontSize = try container.decodeIfPresent(Double.self, forKey: .fontSize) ?? fallback.fontSize
-        lineHeightMultiple = try container.decodeIfPresent(Double.self, forKey: .lineHeightMultiple) ?? fallback.lineHeightMultiple
-        columnWidth = try container.decodeIfPresent(Double.self, forKey: .columnWidth) ?? fallback.columnWidth
-        textColorHex = try container.decodeIfPresent(String.self, forKey: .textColorHex) ?? fallback.textColorHex
-        backgroundOpacity = try container.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? fallback.backgroundOpacity
-        mirrorMode = try container.decodeIfPresent(Bool.self, forKey: .mirrorMode) ?? fallback.mirrorMode
-        showFocalLine = try container.decodeIfPresent(Bool.self, forKey: .showFocalLine) ?? fallback.showFocalLine
+        fontSize = (try? container.decode(Double.self, forKey: .fontSize)) ?? fallback.fontSize
+        lineHeightMultiple = (try? container.decode(Double.self, forKey: .lineHeightMultiple)) ?? fallback.lineHeightMultiple
+        columnWidth = (try? container.decode(Double.self, forKey: .columnWidth)) ?? fallback.columnWidth
+        textColorHex = (try? container.decode(String.self, forKey: .textColorHex)) ?? fallback.textColorHex
+        backgroundOpacity = (try? container.decode(Double.self, forKey: .backgroundOpacity)) ?? fallback.backgroundOpacity
+        mirrorMode = (try? container.decode(Bool.self, forKey: .mirrorMode)) ?? fallback.mirrorMode
+        showFocalLine = (try? container.decode(Bool.self, forKey: .showFocalLine)) ?? fallback.showFocalLine
 
         if let rawMode = try? container.decodeIfPresent(String.self, forKey: .mode),
            let parsedMode = PresentationMode(rawValue: rawMode) {
@@ -170,11 +170,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
             mode = fallback.mode
         }
 
-        wordsPerMinute = try container.decodeIfPresent(Double.self, forKey: .wordsPerMinute) ?? fallback.wordsPerMinute
-        scrollSmoothness = try container.decodeIfPresent(Double.self, forKey: .scrollSmoothness) ?? fallback.scrollSmoothness
-        alignmentStrictness = try container.decodeIfPresent(Double.self, forKey: .alignmentStrictness) ?? fallback.alignmentStrictness
-        stealthMode = try container.decodeIfPresent(Bool.self, forKey: .stealthMode) ?? fallback.stealthMode
-        clickThrough = try container.decodeIfPresent(Bool.self, forKey: .clickThrough) ?? fallback.clickThrough
+        wordsPerMinute = (try? container.decode(Double.self, forKey: .wordsPerMinute)) ?? fallback.wordsPerMinute
+        scrollSmoothness = (try? container.decode(Double.self, forKey: .scrollSmoothness)) ?? fallback.scrollSmoothness
+        alignmentStrictness = (try? container.decode(Double.self, forKey: .alignmentStrictness)) ?? fallback.alignmentStrictness
+        stealthMode = (try? container.decode(Bool.self, forKey: .stealthMode)) ?? fallback.stealthMode
+        clickThrough = (try? container.decode(Bool.self, forKey: .clickThrough)) ?? fallback.clickThrough
 
         if let displayID = try? container.decodeIfPresent(UInt32.self, forKey: .targetDisplayID) {
             targetDisplayID = displayID
@@ -182,14 +182,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
             targetDisplayID = nil
         }
 
-        overlayWidth = try container.decodeIfPresent(Double.self, forKey: .overlayWidth) ?? fallback.overlayWidth
-        overlayHeight = try container.decodeIfPresent(Double.self, forKey: .overlayHeight) ?? fallback.overlayHeight
-        focalLineFraction = try container.decodeIfPresent(Double.self, forKey: .focalLineFraction) ?? fallback.focalLineFraction
+        overlayWidth = (try? container.decode(Double.self, forKey: .overlayWidth)) ?? fallback.overlayWidth
+        overlayHeight = (try? container.decode(Double.self, forKey: .overlayHeight)) ?? fallback.overlayHeight
+        focalLineFraction = (try? container.decode(Double.self, forKey: .focalLineFraction)) ?? fallback.focalLineFraction
 
         inputDeviceUID = try? container.decodeIfPresent(String.self, forKey: .inputDeviceUID)
-        speechLocaleIdentifier = try container.decodeIfPresent(String.self, forKey: .speechLocaleIdentifier) ?? fallback.speechLocaleIdentifier
-        sessionRolloverSeconds = try container.decodeIfPresent(Double.self, forKey: .sessionRolloverSeconds) ?? fallback.sessionRolloverSeconds
-        vadSensitivity = try container.decodeIfPresent(Double.self, forKey: .vadSensitivity) ?? fallback.vadSensitivity
+        speechLocaleIdentifier = (try? container.decode(String.self, forKey: .speechLocaleIdentifier)) ?? fallback.speechLocaleIdentifier
+        sessionRolloverSeconds = (try? container.decode(Double.self, forKey: .sessionRolloverSeconds)) ?? fallback.sessionRolloverSeconds
+        vadSensitivity = (try? container.decode(Double.self, forKey: .vadSensitivity)) ?? fallback.vadSensitivity
 
         if let decodedHotkeys = try? container.decodeIfPresent([String: Hotkey].self, forKey: .hotkeys) {
             hotkeys = decodedHotkeys
@@ -197,7 +197,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             hotkeys = fallback.hotkeys
         }
 
-        hasCompletedOnboarding = try container.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? fallback.hasCompletedOnboarding
+        hasCompletedOnboarding = (try? container.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? fallback.hasCompletedOnboarding
 
         self = normalized()
     }

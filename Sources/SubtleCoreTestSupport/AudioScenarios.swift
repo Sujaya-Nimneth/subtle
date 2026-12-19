@@ -1,4 +1,3 @@
-import Foundation
 import SubtleCore
 
 /// Deterministic scenarios for VAD, transcript assembly, and session rollover.

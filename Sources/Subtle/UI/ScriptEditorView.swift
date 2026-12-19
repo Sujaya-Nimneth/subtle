@@ -77,6 +77,17 @@ final class ScriptEditorModel: ObservableObject {
         return statistics
     }
 
+    func importScript(
+        from url: URL,
+        begin: (URL) -> Bool = { $0.startAccessingSecurityScopedResource() },
+        end: (URL) -> Void = { $0.stopAccessingSecurityScopedResource() }
+    ) throws -> Script {
+        saveNow()
+        let accessed = begin(url)
+        defer { if accessed { end(url) } }
+        return try store.importScript(from: url)
+    }
+
     func loadDraft() {
         saveTask?.cancel()
         saveTask = nil
@@ -337,19 +348,8 @@ struct ScriptEditorView: View {
         case .success(let urls):
             guard let url = urls.first else { return }
 
-            // The pending draft belongs to the outgoing selection; commit it
-            // before the import switches selection and reloads the editor.
-            model.saveNow()
-
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer {
-                if accessed {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-
             do {
-                let script = try store.importScript(from: url)
+                let script = try model.importScript(from: url)
                 appState.selectScript(script.id)
             } catch {
                 model.importError = error.localizedDescription

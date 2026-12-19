@@ -1,5 +1,3 @@
-import Foundation
-
 /// Framework-independent modifier set. The application converts these bits to
 /// Carbon's `cmdKey` / `optionKey` / `controlKey` / `shiftKey` constants when
 /// registering global hotkeys.
@@ -91,7 +89,7 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable, Equatable {
         }
     }
 
-    /// Defaults from the product specification (⌥⇧ + key).
+    /// Default global bindings (⌥⇧ + key).
     public var defaultHotkey: Hotkey {
         let modifiers: HotkeyModifiers = [.option, .shift]
         switch self {

@@ -1,5 +1,3 @@
-import Foundation
-
 /// Root-mean-square helpers for the PCM formats CoreAudio delivers.
 ///
 /// `AVAudioPCMBuffer` exposes float, 16-bit, and 32-bit sample storage

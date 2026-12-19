@@ -4,6 +4,25 @@ import Foundation
 import Speech
 import SubtleCore
 
+protocol SpeechRecognizer {
+    var supportsOnDeviceRecognition: Bool { get }
+    var isAvailable: Bool { get }
+    func listen(_ request: SFSpeechAudioBufferRecognitionRequest,
+                receive: @escaping @MainActor (String?, Bool, Error?) -> Void) -> () -> Void
+}
+
+extension SFSpeechRecognizer: SpeechRecognizer {
+    func listen(_ request: SFSpeechAudioBufferRecognitionRequest,
+                receive: @escaping @MainActor (String?, Bool, Error?) -> Void) -> () -> Void {
+        let task = recognitionTask(with: request) { result, error in
+            Task { @MainActor in
+                receive(result?.bestTranscription.formattedString, result?.isFinal ?? false, error)
+            }
+        }
+        return { task.cancel() }
+    }
+}
+
 enum SpeechEngineStatus: Equatable {
     case idle
     case requestingPermission
@@ -27,21 +46,6 @@ enum SpeechEngineStatus: Equatable {
     var isRecovering: Bool {
         if case .recovering = self { return true }
         return false
-    }
-
-    var displayName: String {
-        switch self {
-        case .idle: return "Idle"
-        case .requestingPermission: return "Requesting permission…"
-        case .permissionDenied: return "Speech permission denied"
-        case .unavailable(let message): return message
-        case .starting: return "Starting…"
-        case .listening: return "Listening"
-        case .rollingOver: return "Listening"
-        case .recovering(let message): return message
-        case .stopped: return "Stopped"
-        case .error(let message): return message
-        }
     }
 }
 
@@ -69,7 +73,11 @@ final class OfflineSpeechEngine: ObservableObject {
     private var assembler = TranscriptAssembler()
     private let planner = SpeechSessionPlanner()
 
-    private var recognizer: SFSpeechRecognizer?
+    private var recognizer: SpeechRecognizer?
+    private let makeRecognizer: (Locale) -> SpeechRecognizer?
+    private let authorize: () async -> Bool
+    private let now: () -> TimeInterval
+    private let sleep: (UInt64) async throws -> Void
     private var currentSession: RecognitionSession?
     private var previousSession: RecognitionSession?
     private var nextGeneration = 0
@@ -83,10 +91,20 @@ final class OfflineSpeechEngine: ObservableObject {
     private var startGeneration = 0
 
     private var rolloverMonitor: Task<Void, Never>?
-    private var handoffTask: Task<Void, Never>?
-    private var restartTask: Task<Void, Never>?
+    private(set) var handoffTask: Task<Void, Never>?
+    private(set) var restartTask: Task<Void, Never>?
 
-    init(localeIdentifier: String = "en-US", capture: AudioCaptureManager? = nil) {
+    init(
+        localeIdentifier: String = "en-US", capture: AudioCaptureManager? = nil,
+        makeRecognizer: @escaping (Locale) -> SpeechRecognizer? = { SFSpeechRecognizer(locale: $0) },
+        authorize: @escaping () async -> Bool = OfflineSpeechEngine.requestSpeechPermission,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        sleep: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }
+    ) {
+        self.makeRecognizer = makeRecognizer
+        self.authorize = authorize
+        self.now = now
+        self.sleep = sleep
         self.localeIdentifier = localeIdentifier
         self.locale = Locale(identifier: localeIdentifier)
         self.capture = capture ?? AudioCaptureManager()
@@ -121,7 +139,7 @@ final class OfflineSpeechEngine: ObservableObject {
     }
 
     func refreshOnDeviceAvailability() {
-        let recognizer = SFSpeechRecognizer(locale: locale)
+        let recognizer = makeRecognizer(locale)
         isOnDeviceAvailable = recognizer?.supportsOnDeviceRecognition ?? false
     }
 
@@ -134,7 +152,7 @@ final class OfflineSpeechEngine: ObservableObject {
         let generation = startGeneration
 
         status = .requestingPermission
-        guard await requestSpeechPermission() else {
+        guard await authorize() else {
             guard generation == startGeneration else { return }
             lastError = "Speech recognition permission was denied."
             status = .permissionDenied
@@ -142,7 +160,7 @@ final class OfflineSpeechEngine: ObservableObject {
         }
         guard !Task.isCancelled, generation == startGeneration else { return }
 
-        guard let recognizer = SFSpeechRecognizer(locale: locale) else {
+        guard let recognizer = makeRecognizer(locale) else {
             let message = "Speech recognition is unavailable for \(localeIdentifier)."
             lastError = message
             status = .unavailable(message)
@@ -198,14 +216,14 @@ final class OfflineSpeechEngine: ObservableObject {
         currentSession = session
         sessionBox.setRequests([session.request])
         planner.reset()
-        planner.beginSession(at: ProcessInfo.processInfo.systemUptime)
+        planner.beginSession(at: now())
 
         do {
             try await capture.start()
         } catch {
             guard generation == startGeneration else { return }
             session.request.endAudio()
-            session.task.cancel()
+            session.cancel()
             sessionBox.clear()
             capture.bufferHandler = nil
             capture.failureHandler = nil
@@ -224,7 +242,7 @@ final class OfflineSpeechEngine: ObservableObject {
                 capture.failureHandler = nil
                 capture.stop()
                 session.request.endAudio()
-                session.task.cancel()
+                session.cancel()
                 sessionBox.clear()
                 currentSession = nil
                 isRunning = false
@@ -248,7 +266,7 @@ final class OfflineSpeechEngine: ObservableObject {
 
         for session in [previousSession, currentSession].compactMap({ $0 }) {
             session.request.endAudio()
-            session.task.cancel()
+            session.cancel()
         }
         previousSession = nil
         currentSession = nil
@@ -259,23 +277,9 @@ final class OfflineSpeechEngine: ObservableObject {
         status = .stopped
     }
 
-    func setLocale(_ identifier: String) async {
-        guard identifier != localeIdentifier else { return }
-
-        let wasRunning = isRunning
-        stop()
-        localeIdentifier = identifier
-        locale = Locale(identifier: identifier)
-        refreshOnDeviceAvailability()
-
-        if wasRunning {
-            await start()
-        }
-    }
-
     // MARK: - Permissions
 
-    private func requestSpeechPermission() async -> Bool {
+    private nonisolated static func requestSpeechPermission() async -> Bool {
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized:
             return true
@@ -294,7 +298,7 @@ final class OfflineSpeechEngine: ObservableObject {
 
     private struct RecognitionSession {
         let request: SFSpeechAudioBufferRecognitionRequest
-        let task: SFSpeechRecognitionTask
+        let cancel: () -> Void
         let generation: Int
     }
 
@@ -334,37 +338,34 @@ final class OfflineSpeechEngine: ObservableObject {
         request.taskHint = .dictation
         request.addsPunctuation = true
 
-        let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            Task { @MainActor in
-                self?.handle(result: result, error: error, generation: generation)
-            }
+        let cancel = recognizer.listen(request) { [weak self] text, final, error in
+            self?.handle(text: text, final: final, error: error, generation: generation)
         }
-
-        return RecognitionSession(request: request, task: task, generation: generation)
+        return RecognitionSession(request: request, cancel: cancel, generation: generation)
     }
 
     private func handle(
-        result: SFSpeechRecognitionResult?,
+        text: String?, final: Bool,
         error: Error?,
         generation: Int
     ) {
         guard isRunning else { return }
 
         if let current = currentSession, generation == current.generation {
-            handleCurrentSession(result: result, error: error)
+            handleCurrentSession(text: text, final: final, error: error)
         } else if isRollingOver,
                   let previous = previousSession,
                   generation == previous.generation {
-            handleRetiringSession(result: result, error: error)
+            handleRetiringSession(text: text, final: final, error: error)
         }
     }
 
     private func handleCurrentSession(
-        result: SFSpeechRecognitionResult?,
+        text: String?, final: Bool,
         error: Error?
     ) {
-        if let result {
-            assembler.updateCurrent(result.bestTranscription.formattedString)
+        if let text {
+            assembler.updateCurrent(text)
             publishTranscript()
 
             if status == .rollingOver || status.isRecovering {
@@ -373,7 +374,7 @@ final class OfflineSpeechEngine: ObservableObject {
             restartAttempts = 0
             lastError = nil
 
-            if result.isFinal {
+            if final {
                 performRollover()
                 return
             }
@@ -392,14 +393,14 @@ final class OfflineSpeechEngine: ObservableObject {
     /// before the old task is cancelled. `TranscriptAssembler.merge` removes
     /// any boundary words the new task re-recognized.
     private func handleRetiringSession(
-        result: SFSpeechRecognitionResult?,
+        text: String?, final: Bool,
         error: Error?
     ) {
-        if let result {
-            assembler.updatePendingTail(result.bestTranscription.formattedString)
+        if let text {
+            assembler.updatePendingTail(text)
             publishTranscript()
 
-            if result.isFinal {
+            if final {
                 assembler.commitPendingTail()
                 publishTranscript()
             }
@@ -445,10 +446,10 @@ final class OfflineSpeechEngine: ObservableObject {
         } else {
             sessionBox.setRequests([newSession.request])
         }
-        planner.beginSession(at: ProcessInfo.processInfo.systemUptime)
+        planner.beginSession(at: now())
 
-        handoffTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
+        handoffTask = Task { [weak self, sleep] in
+            try? await sleep(400_000_000)
             guard !Task.isCancelled, let self else { return }
             guard let current = self.currentSession,
                   current.generation == newSession.generation
@@ -464,7 +465,7 @@ final class OfflineSpeechEngine: ObservableObject {
 
             for session in sessionsToEnd {
                 session.request.endAudio()
-                session.task.cancel()
+                session.cancel()
             }
             self.previousSession = nil
             self.isRollingOver = false
@@ -516,8 +517,8 @@ final class OfflineSpeechEngine: ObservableObject {
 
         let delay = min(0.5 * pow(2, Double(restartAttempts - 1)), 4)
         restartTask?.cancel()
-        restartTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        restartTask = Task { [weak self, sleep] in
+            try? await sleep(UInt64(delay * 1_000_000_000))
             guard !Task.isCancelled, let self, self.isRunning else { return }
             self.performRollover()
         }
@@ -536,10 +537,10 @@ final class OfflineSpeechEngine: ObservableObject {
         }
     }
 
-    private func checkRollover() {
+    func checkRollover() {
         guard !isRollingOver, currentSession != nil else { return }
 
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = now()
         if planner.shouldRollOver(at: now, silenceDuration: capture.silenceDuration) != nil {
             performRollover()
         }

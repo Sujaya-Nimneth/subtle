@@ -1,5 +1,3 @@
-import Foundation
-
 /// Word-level similarity used by the alignment engine.
 ///
 /// Combines normalized Levenshtein distance with a Soundex phonetic comparison

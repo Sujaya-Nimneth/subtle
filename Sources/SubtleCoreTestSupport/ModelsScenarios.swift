@@ -4,6 +4,39 @@ import SubtleCore
 /// Behavioral scenarios for script storage, settings, and hotkeys.
 public enum ModelsScenarios {
 
+    public static func metadata() throws {
+        try expect(!SubtleCore.version.isEmpty)
+        try expectEqual(SubtleCore.bundleIdentifier, "com.sujaya.subtle")
+        try expectEqual(SubtleCore.displayName, "Subtle")
+    }
+
+    public static func legacyAndSelection() throws {
+        let directory = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("scripts.json")
+        let scripts = [Script(title: "One"), Script(title: "Two")]
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(scripts).write(to: file)
+        var library = ScriptLibrary.load(from: file)
+        try expectEqual(library.selectedScriptID, scripts[0].id)
+        library.select(scripts[1].id)
+        try library.save(to: file)
+        try expectEqual(ScriptLibrary.load(from: file).selectedScriptID, scripts[1].id)
+        let envelope = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+        try expectEqual(envelope?["version"] as? Int, 1)
+    }
+
+    public static func malformedSettings() throws {
+        let data = Data(#"{"fontSize":"bad","wordsPerMinute":180,"stealthMode":8,"mode":"manual"}"#.utf8)
+        let settings = try JSONDecoder().decode(AppSettings.self, from: data)
+        try expectEqual(settings.fontSize, AppSettings.default.fontSize)
+        try expect(settings.stealthMode)
+        try expectEqual(settings.wordsPerMinute, 180)
+        try expectEqual(settings.mode, .manual)
+    }
+
     // MARK: - Script statistics
 
     public static func scriptStatistics() throws {
@@ -258,6 +291,13 @@ public enum ModelsScenarios {
         let decodedHotkey = try JSONDecoder().decode(Hotkey.self, from: encodedHotkey)
         try expectEqual(decodedHotkey, hotkey)
 
+        let keys: [HotkeyAction: UInt32] = [
+            .toggleOverlay: 17, .startPause: 49, .reset: 15, .nudgeUp: 126, .nudgeDown: 125, .switchMode: 46
+        ]
+        for action in HotkeyAction.allCases {
+            try expectEqual(keys[action], action.defaultHotkey.keyCode)
+            try expectEqual(action.defaultHotkey.modifiers, [.option, .shift])
+        }
         let bindings = HotkeyAction.defaultBindings
         try expectEqual(bindings.count, HotkeyAction.allCases.count)
         try expectEqual(Set(bindings.values.map(\.keyCode)).count, HotkeyAction.allCases.count)

@@ -1,7 +1,6 @@
 import Foundation
 
-/// Tunable alignment behavior. Defaults follow the product specification:
-/// a 5-word lookbehind, a 28-word lookahead, and confirmation before big jumps.
+/// Tune alignment for live speech while guarding against accidental jumps.
 public struct AlignmentConfiguration: Equatable, Sendable {
     /// How far behind the cursor to look for repeats and stutters.
     public var lookbehind: Int
@@ -134,7 +133,6 @@ public final class ScriptAlignmentEngine {
     // MARK: - Private state
 
     private struct TranscriptWord: Equatable {
-        let raw: String
         /// Canonical words used for matching, matching `ScriptTokenizer`.
         let matchWords: [String]
 
@@ -470,7 +468,7 @@ public final class ScriptAlignmentEngine {
             // script side does. Keeping "9:00 PM" together preserves the
             // meridiem instead of producing "nine oclock" + "pm".
             if let expanded = NumberExpander.expand(chunk), !expanded.isEmpty {
-                words.append(TranscriptWord(raw: chunk, matchWords: expanded))
+                words.append(TranscriptWord(matchWords: expanded))
                 continue
             }
 
@@ -493,7 +491,7 @@ public final class ScriptAlignmentEngine {
                 }
 
                 guard !word.isEmpty else { continue }
-                words.append(TranscriptWord(raw: rawWord, matchWords: [word]))
+                words.append(TranscriptWord(matchWords: [word]))
             }
         }
 

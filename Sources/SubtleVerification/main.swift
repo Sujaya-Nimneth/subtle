@@ -9,6 +9,10 @@ import SubtleCoreTestSupport
 /// behavioral scenarios locally, giving identical coverage without requiring
 /// Xcode or any test framework.
 let scenarios = ScenarioRegistry.all
+guard !scenarios.isEmpty else {
+    print("FAIL  No scenarios registered")
+    exit(EXIT_FAILURE)
+}
 let startedAt = Date()
 var failures = 0
 

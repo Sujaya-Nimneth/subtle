@@ -1,5 +1,4 @@
 import SwiftUI
-import SubtleCore
 
 @MainActor
 final class OnboardingModel: ObservableObject {

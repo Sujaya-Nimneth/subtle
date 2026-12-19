@@ -163,12 +163,18 @@ public struct ScriptLibrary: Equatable {
         fileManager: FileManager = .default,
         now: Date = Date()
     ) -> ScriptLibrary {
-        guard fileManager.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url)
-        else {
+        (try? loadPreservingOriginal(from: url, fileManager: fileManager, now: now)) ?? defaultLibrary(now: now)
+    }
+
+    // Stores must not autosave a fallback library over an unreadable or unbacked original.
+    static func loadPreservingOriginal(
+        from url: URL, fileManager: FileManager, now: Date = Date()
+    ) throws -> ScriptLibrary {
+        guard fileManager.fileExists(atPath: url.path) else {
             return defaultLibrary(now: now)
         }
 
+        let data = try Data(contentsOf: url)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
@@ -181,7 +187,7 @@ public struct ScriptLibrary: Equatable {
             return ScriptLibrary(scripts: legacyScripts, selectedScriptID: legacyScripts.first?.id)
         }
 
-        backupCorruptFile(at: url, fileManager: fileManager)
+        try backupCorruptFile(at: url, fileManager: fileManager)
         return defaultLibrary(now: now)
     }
 
@@ -203,13 +209,13 @@ public struct ScriptLibrary: Equatable {
         try data.write(to: url, options: .atomic)
     }
 
-    private static func backupCorruptFile(at url: URL, fileManager: FileManager) {
+    private static func backupCorruptFile(at url: URL, fileManager: FileManager) throws {
         let stamp = ISO8601DateFormatter()
             .string(from: Date())
             .replacingOccurrences(of: ":", with: "-")
         let backup = url.deletingLastPathComponent()
             .appendingPathComponent("scripts.corrupt-\(stamp).json")
-        try? fileManager.copyItem(at: url, to: backup)
+        try fileManager.copyItem(at: url, to: backup)
     }
 
     // MARK: - Defaults

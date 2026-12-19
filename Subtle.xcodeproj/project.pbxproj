@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		06AA358D1A0CACE32C12D3C3 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D45B269369A459CF97B96C4E /* OnboardingView.swift */; };
+		09022B5973FFFB8A852764C4 /* AppNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10AF0391B23A62A6793EA191 /* AppNotifications.swift */; };
 		0A426DE7E6D84C3ED1702AD6 /* OfflineSpeechEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6782C41967518EC2391D641 /* OfflineSpeechEngine.swift */; };
 		0CAD03124F6960C3C61C4539 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF359E8B1D5E104B863C4B7E /* Theme.swift */; };
 		161735AFC100B4D52F27EB44 /* AudioCaptureManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2225440A1AD20E633247EA1 /* AudioCaptureManager.swift */; };
@@ -45,6 +46,7 @@
 		05B421A1DED7A6C7270F10FF /* ModelsXCTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsXCTests.swift; sourceTree = "<group>"; };
 		06FB4E9F0F2CA7479C746AA1 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		0C5A7284EA79F4A1BC735845 /* MenuBarContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarContent.swift; sourceTree = "<group>"; };
+		10AF0391B23A62A6793EA191 /* AppNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNotifications.swift; sourceTree = "<group>"; };
 		2C34E207A1540123D9DFA6B7 /* AudioXCTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioXCTests.swift; sourceTree = "<group>"; };
 		39FC548E38E000CC1FEA8A8A /* MetadataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataTests.swift; sourceTree = "<group>"; };
 		3DDFBEAD0721C76A520FE480 /* NotchPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPanel.swift; sourceTree = "<group>"; };
@@ -199,6 +201,7 @@
 		A212E111D08D6142DB7EC55D /* App */ = {
 			isa = PBXGroup;
 			children = (
+				10AF0391B23A62A6793EA191 /* AppNotifications.swift */,
 				B450DF50D514266B54D8AEC7 /* AppState.swift */,
 				C5DC404F73A6D3F2934A0B0D /* PresentationActivity.swift */,
 				893D618A2AC1ADF5CCC5B015 /* SubtleApp.swift */,
@@ -347,6 +350,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				09022B5973FFFB8A852764C4 /* AppNotifications.swift in Sources */,
 				3B59242029638C826B023415 /* AppState.swift in Sources */,
 				161735AFC100B4D52F27EB44 /* AudioCaptureManager.swift in Sources */,
 				3EC0B6D756CD7D92C8272836 /* AudioDeviceObserver.swift in Sources */,
